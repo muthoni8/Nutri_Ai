@@ -20,6 +20,7 @@
     <div class="dash-card-tools no-print">
       {% if is_current %}
         <form method="post" action="{{ url_for('shuffle_plan', plan_id=plan.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button class="btn btn-ghost btn-sm" type="submit" title="Pick new meals for the week">Shuffle</button>
         </form>
       {% endif %}

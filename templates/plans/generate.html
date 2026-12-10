@@ -12,6 +12,7 @@
 
 <div class="grid-main-aside">
   <form method="post" class="card form" data-generate-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <h2>This week's plan</h2>
 
     <div class="field">

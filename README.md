@@ -74,6 +74,8 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 **Staying within budget.** A plan never costs more than the weekly budget typed on New plan. Costs are for the whole household: each meal's per-person cost times the number of people. After meals are picked, `pick_week` in `meals.py` keeps swapping the meal that saves the most for the next-cheapest one in its slot until the week fits, never touching meals already eaten. New plan refuses a budget below the cheapest possible week and says what that minimum is. Plans are priced at today's prices every time they're shown, so if food prices rise after a plan is made, it's marked as over budget and Shuffle brings it back within it. When Gemini is connected, its meals should go through the same check.
 
+**Security.** Passwords are stored hashed (werkzeug). Every form carries a hidden token (Flask-WTF's CSRF protection), so other websites can't submit NutriAI forms in a logged-in person's name. The key that signs log-ins is made at random on first start and kept in `instance/secret_key`, which git ignores. On a server, set the `NUTRIAI_SECRET_KEY` environment variable instead.
+
 ## Photo and video credits
 
 - Landing page meal: Victor Birai ([@tekniq](https://unsplash.com/@tekniq) on Unsplash)
@@ -82,5 +84,4 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 ## What's next
 
-1. Add CSRF protection to the forms (Flask-WTF, for example), and set a real `NUTRIAI_SECRET_KEY` before putting it online.
-2. Connect Gemini in `generate_plan`, asking for meals in the same shape as `meals.MEALS`. Before a plan gets saved, throw it out if it contains something the person is allergic to or costs more than their budget.
+1. Connect Gemini in `generate_plan`, asking for meals in the same shape as `meals.MEALS`. Before a plan gets saved, throw it out if it contains something the person is allergic to or costs more than their budget.

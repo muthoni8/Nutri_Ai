@@ -13,6 +13,7 @@
       <p class="muted">Welcome back. Your saved plans are waiting.</p>
 
       <form method="post" class="form" novalidate data-validate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field">
           <label for="email">Email</label>
           <input id="email" name="email" type="email" autocomplete="email" required value="{{ email or '' }}">

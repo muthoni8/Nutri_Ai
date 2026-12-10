@@ -2,6 +2,7 @@
    Optional: `view`, the dashboard section to come back to. #}
 {% set p = plan or latest_plan %}
 <form method="post" action="{{ url_for('toggle_eaten', plan_id=p.id) }}" class="eat-form no-print">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="day" value="{{ di }}">
   <input type="hidden" name="meal" value="{{ m.type }}">
   <input type="hidden" name="back" value="{{ back }}">

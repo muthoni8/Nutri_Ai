@@ -13,6 +13,7 @@
       <p class="muted">It's free. No subscription, ever.</p>
 
       <form method="post" class="form" novalidate data-validate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field">
           <label for="name">Full name</label>
           <input id="name" name="name" type="text" autocomplete="name" required value="{{ name or '' }}">

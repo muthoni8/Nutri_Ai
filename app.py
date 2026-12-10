@@ -7,12 +7,14 @@ plan's budget. The Gemini call is still a TODO in generate_plan.
 import os
 import random
 import re
+import secrets
 import sqlite3
 from datetime import date, datetime
 from functools import wraps
 from urllib.parse import urlsplit
 
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.security import check_password_hash
 
 import db
@@ -21,8 +23,41 @@ import prices
 from nutrition import daily_targets
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("NUTRIAI_SECRET_KEY", "dev-only-change-me")
+
+
+def load_secret_key():
+    """The key that signs log-in sessions and form tokens.
+
+    Uses NUTRIAI_SECRET_KEY if it is set (do that on a server). Otherwise the key
+    is made once at random and kept in instance/secret_key, which git ignores,
+    so it is never the same as anyone else's and never ends up on GitHub.
+    """
+    key = os.environ.get("NUTRIAI_SECRET_KEY")
+    if key:
+        return key
+    path = os.path.join(app.instance_path, "secret_key")
+    key = open(path).read().strip() if os.path.exists(path) else ""
+    if len(key) < 32:  # missing, or left empty by an interrupted start
+        os.makedirs(app.instance_path, exist_ok=True)
+        key = secrets.token_hex(32)
+        with open(path, "w") as f:
+            f.write(key)
+    return key
+
+
+app.config["SECRET_KEY"] = load_secret_key()
+app.config["WTF_CSRF_TIME_LIMIT"] = None  # tokens last as long as the log-in, so a page left open still works
+csrf = CSRFProtect(app)  # every POST form must carry the hidden csrf_token field
 db.init_app(app)
+
+
+@app.errorhandler(CSRFError)
+def csrf_failed(_):
+    """A form came without a valid token: old page, or sent from another website."""
+    flash("That form had expired, so nothing was changed. Please try again.", "error")
+    back = request.referrer or ""
+    # Back to the page the form was on, but only if that page is on this site.
+    return redirect(back if urlsplit(back).netloc == request.host else url_for("index"))
 
 
 # --------------------------------------------------------------------------- helpers

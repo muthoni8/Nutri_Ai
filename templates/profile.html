@@ -11,6 +11,7 @@
 </div>
 
 <form method="post" class="form profile-form" novalidate data-validate data-bmr-form>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="grid-main-aside">
     <div class="stack">
 
