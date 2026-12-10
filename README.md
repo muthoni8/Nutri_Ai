@@ -2,7 +2,7 @@
 
 NutriAI helps people plan a week of healthy meals they can actually afford. You tell it about yourself (age, weight, how active you are, any allergies) and how much you can spend in a week, and it builds a 7-day meal plan around Kenyan staples, with a shopping list to match.
 
-Its full name is **NutriAI: A Web Based AI-Powered Personalized Nutrition System for Low Income Demographics**. Accounts, profiles, plans and food prices are stored in a SQLite database. The meals still come from a built-in list of 15 Kenyan meals until Gemini is connected.
+Its full name is **NutriAI: A Web Based AI-Powered Personalized Nutrition System for Low Income Demographics**. Accounts, profiles, plans and food prices are stored in a SQLite database. Each week's meals are planned by Google Gemini around the person's profile, then checked by the app for allergies, diet and budget. Without a Gemini key it uses a built-in list of 15 Kenyan meals.
 
 ## Getting it running
 
@@ -20,7 +20,9 @@ Open http://127.0.0.1:5000 in your browser. The first time it starts, the app cr
 - Email: `demo@nutriai.test`
 - Password: `demo1234`
 
-Or sign up for your own account. To start again from scratch, stop the app, delete `instance/nutriai.db` and start it again.
+Or sign up for your own account.
+
+**Turning on Gemini.** Copy `.env.example` to `.env` and put your key from [Google AI Studio](https://aistudio.google.com/apikey) after `GEMINI_API_KEY=`. Restart the app. Git ignores `.env`, so the key never reaches GitHub. Without a key everything still works with the built-in meals. To start again from scratch, stop the app, delete `instance/nutriai.db` and start it again.
 
 ## What's inside
 
@@ -46,7 +48,8 @@ The plan is to use Flask, SQLite and the Google Gemini API, so I kept the fronte
 ### The files
 
 ```
-app.py          the routes (the Gemini call is the TODO in generate_plan)
+app.py          the routes
+ai.py           asks Gemini for a week planned around one person, then checks every meal it sends
 nutrition.py    BMR and daily targets using Mifflin-St Jeor (main.js has the same maths for the live preview)
 db.py           the SQLite tables and every query (users, profiles, plans, plan_meals, eaten_meals, foods)
 meals.py        the meal list, the profile form's options, and the planner that keeps a week within budget
@@ -76,6 +79,10 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 **Security.** Passwords are stored hashed (werkzeug). Every form carries a hidden token (Flask-WTF's CSRF protection), so other websites can't submit NutriAI forms in a logged-in person's name. The key that signs log-ins is made at random on first start and kept in `instance/secret_key`, which git ignores. On a server, set the `NUTRIAI_SECRET_KEY` environment variable instead.
 
+**How Gemini is used.** Not as a chatbot. When someone makes a plan, `ai.py` sends Gemini their whole picture: age, sex, weight, height and activity, their calorie and protein targets, allergies, diet, favourite staples, budget, household size, their notes for the week, last week's meals (so the new week is different) and today's food prices. Gemini must answer in a fixed JSON shape: 28 meals built only from foods on the price list, in set units, plus a short note to the person on why the week suits them. The app trusts none of it blindly. It drops any meal with an unknown food, a silly amount, or something the person is allergic to or doesn't eat. It works out every cost itself from the price list, and it keeps the week within budget by swapping in cheaper meals. Any empty slots are filled from the built-in meals. If Gemini can't be reached, the plan is made from the built-in meals instead. A plan's Gemini meals are saved with it, so Shuffle keeps using them.
+
+**Allergies and diets** are checked against the foods actually in a meal, not just its words, so a fish allergy rules out omena, a wheat allergy rules out chapati and bread, and vegetarian and vegan rule out omena, milk and eggs.
+
 ## Photo and video credits
 
 - Landing page meal: Victor Birai ([@tekniq](https://unsplash.com/@tekniq) on Unsplash)
@@ -84,4 +91,5 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 ## What's next
 
-1. Connect Gemini in `generate_plan`, asking for meals in the same shape as `meals.MEALS`. Before a plan gets saved, throw it out if it contains something the person is allergic to or costs more than their budget.
+1. Add a Gemini key and try plans for different profiles. Watch the log for how many meals the safety checks drop.
+2. Find sources for the seven foods that still use typical prices (see `/prices`).

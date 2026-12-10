@@ -29,6 +29,13 @@
     </div>
   </header>
 
+  {% if plan.summary %}
+    <section class="plan-note" aria-label="Why this plan suits you">
+      <p class="plan-note-label">Made for {{ current_user.name }}</p>
+      <p>{{ plan.summary }}</p>
+    </section>
+  {% endif %}
+
   {% if plan.fits_budget == false %}
     <p class="plan-alert" role="alert">
       <strong>This plan now costs more than its {{ kes(plan.weekly_budget_kes) }} budget.</strong>

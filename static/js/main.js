@@ -212,7 +212,7 @@
       genBtn.disabled = true;
       genBtn.classList.add("is-loading");
       $(".btn-label", genBtn).textContent = "Planning your week…";
-      $("[data-generate-status]").textContent = "Picking meals that fit your budget and leave out your allergens…";
+      $("[data-generate-status]").textContent = "Planning meals around you, within your budget and without your allergens…";
     });
   }
 

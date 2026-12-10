@@ -80,6 +80,19 @@ CREATE TABLE IF NOT EXISTS plan_meals (
     PRIMARY KEY (plan_id, day_idx, meal_type)
 );
 
+-- Meals made for one plan (by Gemini), on top of the built-in list in meals.py.
+CREATE TABLE IF NOT EXISTS plan_custom_meals (
+    plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    meal_type   TEXT NOT NULL,
+    ingredients TEXT NOT NULL,                       -- JSON list of lines like "Beans 100g"
+    calories    INTEGER NOT NULL,
+    protein_g   INTEGER NOT NULL,
+    carbs_g     INTEGER NOT NULL,
+    fat_g       INTEGER NOT NULL,
+    PRIMARY KEY (plan_id, name)
+);
+
 -- Meals the user confirmed eating, with what they cost at the time.
 CREATE TABLE IF NOT EXISTS eaten_meals (
     plan_id   INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
@@ -125,6 +138,11 @@ def setup():
     """Create missing tables; on a fresh database also add the prices and a demo account."""
     db = get_db()
     db.executescript(SCHEMA)
+    # Columns added after the first release: add them to older databases.
+    have = {r["name"] for r in db.execute("PRAGMA table_info(plans)")}
+    for column, sql in (("summary", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT 'builtin'")):
+        if column not in have:
+            db.execute(f"ALTER TABLE plans ADD COLUMN {column} {sql}")
     if db.execute("SELECT COUNT(*) FROM foods").fetchone()[0] == 0:
         save_foods(prices.SEED_FOODS)
     if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
@@ -218,12 +236,21 @@ def save_profile(user_id, p):
 
 
 # --------------------------------------------------------------------------- plans
-def create_plan(user_id, start_date, people, budget, allergies, notes, slots):
+def create_plan(user_id, start_date, people, budget, allergies, notes, slots,
+                custom_meals=(), summary="", source="builtin"):
+    """Save a plan. custom_meals are the meals made for it (by Gemini); source says
+    where its meals came from: 'gemini' or 'builtin'."""
     db = get_db()
     cur = db.execute(
-        """INSERT INTO plans (user_id, start_date, people, weekly_budget_kes, excluded_allergens, notes)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (user_id, start_date, people, budget, json.dumps(list(allergies)), notes))
+        """INSERT INTO plans (user_id, start_date, people, weekly_budget_kes, excluded_allergens, notes, summary, source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (user_id, start_date, people, budget, json.dumps(list(allergies)), notes, summary, source))
+    db.executemany(
+        """INSERT OR IGNORE INTO plan_custom_meals
+               (plan_id, name, meal_type, ingredients, calories, protein_g, carbs_g, fat_g)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        [(cur.lastrowid, m["name"], m["type"], json.dumps(m["ingredients"]), m["calories"], m["protein_g"],
+          m["carbs_g"], m["fat_g"]) for m in custom_meals])
     _write_slots(cur.lastrowid, slots)
     db.commit()
     return cur.lastrowid
@@ -254,7 +281,18 @@ def get_plan(user_id, plan_id):
     plan["excluded_allergens"] = json.loads(plan["excluded_allergens"])
     plan["slots"] = {(r["day_idx"], r["meal_type"]): r["meal_name"] for r in get_db().execute(
         "SELECT day_idx, meal_type, meal_name FROM plan_meals WHERE plan_id = ?", (plan_id,))}
+    plan["custom_meals"] = [
+        {"type": r["meal_type"], "name": r["name"], "ingredients": json.loads(r["ingredients"]),
+         "calories": r["calories"], "protein_g": r["protein_g"], "carbs_g": r["carbs_g"], "fat_g": r["fat_g"]}
+        for r in get_db().execute("SELECT * FROM plan_custom_meals WHERE plan_id = ?", (plan_id,))]
     return plan
+
+
+def recent_meal_names(user_id, limit=28):
+    """Meal names from the user's latest plan, so a new one can vary from it."""
+    return [r[0] for r in get_db().execute(
+        """SELECT DISTINCT meal_name FROM plan_meals WHERE plan_id =
+               (SELECT id FROM plans WHERE user_id = ? ORDER BY id DESC LIMIT 1) LIMIT ?""", (user_id, limit))]
 
 
 def plan_ids(user_id):

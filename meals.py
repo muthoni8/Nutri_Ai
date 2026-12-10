@@ -73,10 +73,48 @@ MEALS = [
 ]
 
 
-def catalog():
-    """Every meal with what it costs per person at today's prices, by meal type."""
+# Foods that each allergy or diet rules out. Matching meal names and ingredient
+# words alone misses cases like omena for a fish allergy or chapati for wheat,
+# so the foods actually in a meal are checked too.
+AVOID_FOODS = {
+    "milk": {"milk"},
+    "eggs": {"eggs"},
+    "fish": {"omena"},
+    "wheat / gluten": {"wheat_flour", "bread"},
+    "vegetarian": {"omena"},
+    "vegan": {"omena", "milk", "eggs"},
+}
+
+
+def is_unsafe(meal, avoid):
+    """True if the meal holds a food that one of `avoid` (allergies and diets) rules out.
+
+    Known allergies and diets are checked against the foods in the meal, and every
+    one (including an allergy the user typed in) against the meal's words.
+    """
+    foods = {k for line in meal["ingredients"] for k, _ in prices.ingredient_parts(line)}
+    text = " ".join([meal["name"], *meal["ingredients"]]).lower()
+    for a in avoid:
+        if foods & AVOID_FOODS.get(a.strip().lower(), set()):
+            return True
+        words = [w.strip() for w in a.lower().replace("/", " ").split() if len(w.strip()) > 2]
+        if any(w.rstrip("s") in text for w in words):  # "eggs" also catches "egg"
+            return True
+    return False
+
+
+def catalog(extra=()):
+    """Every meal with what it costs per person at today's prices, by meal type.
+
+    `extra` are meals made for one plan (by Gemini); they come first, so a name
+    they share with a built-in meal means theirs.
+    """
     pools = {t: [] for t in MEAL_ORDER}
-    for m in MEALS:
+    seen = set()
+    for m in [*extra, *MEALS]:
+        if m["name"] in seen or m["type"] not in pools:
+            continue
+        seen.add(m["name"])
         pools[m["type"]].append({**m, "cost_kes": prices.meal_cost(m["ingredients"])})
     return pools
 
@@ -86,18 +124,8 @@ def find_meal(name, pools=None):
     return next((m for pool in pools.values() for m in pool if m["name"] == name), None)
 
 
-def has_allergen(meal, allergies):
-    """True if any ingredient or the meal name mentions one of the allergies (simple word match)."""
-    text = " ".join([meal["name"], *meal["ingredients"]]).lower()
-    for a in allergies:
-        words = [w.strip() for w in a.lower().replace("/", " ").split() if len(w.strip()) > 2]
-        if any(w in text for w in words):
-            return True
-    return False
-
-
-def _safe_pools(allergies):
-    return {t: [m for m in pool if not has_allergen(m, allergies)] for t, pool in catalog().items()}
+def _safe_pools(avoid, extra=()):
+    return {t: [m for m in pool if not is_unsafe(m, avoid)] for t, pool in catalog(extra).items()}
 
 
 def week_cost(picks, people=1):
@@ -105,9 +133,9 @@ def week_cost(picks, people=1):
     return sum(i["est_cost_kes"] for i in prices.shopping_list([{"meals": m} for m in picks], people))
 
 
-def cheapest_week_cost(allergies=(), people=1):
+def cheapest_week_cost(avoid=(), people=1, extra=()):
     """The least a week can cost: the cheapest safe meal in every slot, every day."""
-    day = [min(pool, key=lambda m: m["cost_kes"]) for pool in _safe_pools(allergies).values() if pool]
+    day = [min(pool, key=lambda m: m["cost_kes"]) for pool in _safe_pools(avoid, extra).values() if pool]
     return week_cost([day] * 7, people)
 
 
@@ -137,28 +165,37 @@ def _fit_budget(picks, pools, budget, people, locked):
     return True
 
 
-def pick_week(seed=None, allergies=(), keep=None, budget=2100, people=1):
+def pick_week(seed=None, avoid=(), keep=None, budget=2100, people=1, extra=(), start_with=None):
     """Choose a week of meals that costs no more than `budget` for `people`.
 
-    seed None gives the standard week; any other seed picks meals at random
-    (the same seed always gives the same week). Meals that mention one of the
-    allergies are left out; if no safe meal is left for a slot, that slot is
-    skipped rather than risk serving it. keep maps (day index, meal type) to a
-    meal the user has already eaten: those stay as they are.
+    start_with, if given, is the week to begin from ({(day, type): meal name},
+    e.g. Gemini's plan). Otherwise seed None gives the standard week and any other
+    seed picks meals at random (the same seed always gives the same week).
+    `extra` meals join the built-in ones. Meals that `avoid` (allergies and diets)
+    rules out are never used; if no safe meal is left for a slot, that slot is
+    skipped rather than risk serving it. keep maps (day index, meal type) to a meal
+    the user has already eaten: those stay as they are.
     Returns ({(day index, meal type): meal name}, fits). If even the cheapest
     meals cost more than the budget, the cheapest are used and fits is False.
     """
     rng = random.Random(seed if seed is not None else 0)
-    pools = _safe_pools(allergies)
-    all_meals = catalog()
+    pools = _safe_pools(avoid, extra)
+    all_meals = catalog(extra)
+    builtin = catalog()
     picks = []
     for i in range(7):
-        if seed is None:
-            standard = [all_meals["Breakfast"][i % 4], all_meals["Lunch"][i % 3],
-                        all_meals["Supper"][(i + 1) % 3], all_meals["Snack"][i % 3]]
-            meals = [m if m in pools[m["type"]] else rng.choice(pools[m["type"]]) for m in standard if pools[m["type"]]]
-        else:
-            meals = [rng.choice(pool) for pool in pools.values() if pool]
+        meals = []
+        for t in MEAL_ORDER:
+            if not pools[t]:
+                continue
+            wanted = find_meal((start_with or {}).get((i, t)), all_meals) if start_with else None
+            if wanted is not None and wanted in pools[t]:
+                meals.append(wanted)
+            elif seed is None and not start_with:
+                standard = builtin[t][{"Breakfast": i % 4, "Lunch": i % 3, "Supper": (i + 1) % 3, "Snack": i % 3}[t]]
+                meals.append(standard if standard in pools[t] else rng.choice(pools[t]))
+            else:
+                meals.append(rng.choice(pools[t]))
         for (di, _), name in (keep or {}).items():
             meal = find_meal(name, all_meals)
             if di == i and meal:
@@ -168,12 +205,12 @@ def pick_week(seed=None, allergies=(), keep=None, budget=2100, people=1):
     return {(di, m["type"]): m["name"] for di, meals in enumerate(picks) for m in meals}, fits
 
 
-def assemble(slots, people=1, start=None):
+def assemble(slots, people=1, start=None, extra=()):
     """Turn {(day index, meal type): meal name} into days, a shopping list and a total,
     priced at today's prices. Costs are for the whole household; calories and
     macros stay per person. Meals no longer on the menu are left out.
     With a start date, days are named from it (a week starting Wednesday runs to Tuesday)."""
-    pools = catalog()
+    pools = catalog(extra)
     per_person, days = [], []
     for di in range(7):
         name = (start + timedelta(days=di)).strftime("%A") if start else DAYS[di]

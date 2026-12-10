@@ -893,3 +893,8 @@ a.ledger-sub:hover { text-decoration: underline; }
 .shop-est { margin-left: .35rem; color: var(--ink-3); font-size: .75rem; font-weight: 500; }
 .plan-alert { margin: 0 0 1rem; padding: .8rem 1rem; border: 1px solid #f1c7c0; border-left: 4px solid var(--red-600); border-radius: 10px; background: #fdf3f1; font-size: .92rem; }
 .plan-alert a { color: var(--brand-700); font-weight: 600; }
+
+/* ---------- the plan's personal note (from Gemini) ---------- */
+.plan-note { margin: 0 0 1rem; padding: .9rem 1.1rem; border: 1px solid var(--rule); border-left: 4px solid var(--brand-600); border-radius: 12px; background: #fff; }
+.plan-note p { margin: 0; color: var(--ink-2); line-height: 1.55; }
+.plan-note .plan-note-label { margin-bottom: .25rem; font-family: var(--serif); font-weight: 600; color: var(--ink); }

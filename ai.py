@@ -1,0 +1,249 @@
+"""Personalised meal plans from Gemini.
+
+Gemini is not used as a chatbot here. It is given one person's whole picture
+(body, targets, allergies, diet, favourite staples, budget, household, notes,
+last week's meals and today's food prices) and must answer with a week of
+meals in a fixed JSON shape, built only from foods on NutriAI's price list.
+
+Nothing it sends is trusted as is. The app then:
+  * drops meals with unknown foods or silly amounts,
+  * drops meals that hold anything the person is allergic to or doesn't eat,
+  * prices every meal itself from the foods table (Gemini's costs are not asked for),
+  * keeps the week within budget, swapping in cheaper meals if needed.
+If there is no API key, or the call fails, the plan is made from the built-in
+meals instead, so making a plan never breaks.
+
+Settings (environment variables, or a .env file in the project folder):
+    GEMINI_API_KEY   your key from Google AI Studio
+    GEMINI_MODEL     optional; defaults to gemini-3.8-flash
+"""
+import json
+import os
+
+import prices
+from meals import MEAL_ORDER, is_unsafe
+
+DEFAULT_MODEL = "gemini-3.8-flash"
+TIMEOUT_MS = 90_000
+
+# The ingredients Gemini may use: a food from the price list, measured one way.
+# Built from prices.FOODS each time, so new foods in the database are offered too.
+_RECIPES = {
+    "tea_with_milk": ("Tea with milk", "cups", "a 250 ml cup of tea with milk and sugar"),
+    "black_tea": ("Black tea", "cups", "a 250 ml cup of black tea with sugar"),
+    "chapati": ("Chapati", "pieces", "one chapati (60 g wheat flour, a little oil)"),
+}
+# Each food key's name as the ingredient parser knows it (see prices.ALIASES).
+_LINE_NAME = {}
+for _alias, _key in prices.ALIASES.items():
+    _LINE_NAME.setdefault(_key, _alias)
+
+
+def api_key():
+    return os.environ.get("GEMINI_API_KEY") or _dotenv().get("GEMINI_API_KEY")
+
+
+def model_name():
+    return os.environ.get("GEMINI_MODEL") or _dotenv().get("GEMINI_MODEL") or DEFAULT_MODEL
+
+
+def _dotenv():
+    """KEY=value lines from .env in the project folder (git ignores that file)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    values = {}
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
+def _unit(food):
+    if food["unit"] == "l":
+        return "ml"
+    if food["unit"] == "piece":
+        return "pieces"
+    return "grams"
+
+
+def ingredient_codes():
+    """{code: (unit word, description)} for every ingredient Gemini may use."""
+    codes = {}
+    for key, f in prices.FOODS.items():
+        if key in ("sugar", "cooking_oil", "tea_leaves") or key not in _LINE_NAME:
+            continue  # pantry items come with tea and chapati
+        codes[key] = (_unit(f), f"{f['name']}, {prices.price_label(f)}")
+    for code, (_, unit, desc) in _RECIPES.items():
+        codes[code] = (unit, desc)
+    return codes
+
+
+def _line(code, amount):
+    """An ingredient line the rest of the app understands, e.g. "Beans 100g"."""
+    if code in _RECIPES:
+        name = _RECIPES[code][0]
+        n = max(1, round(amount))
+        if code == "chapati":
+            return f"{name} x{n}"
+        return f"{name} 250ml" if n == 1 else f"{name} x{n}"
+    f = prices.FOODS[code]
+    label = _LINE_NAME[code].capitalize()
+    if f["unit"] == "piece":
+        return f"{label} x{max(1, round(amount))}"
+    if f["unit"] == "l":
+        return f"{label} {round(amount)}ml"
+    return f"{label} {round(amount)}g"
+
+
+# Most a sensible serving could hold, per unit word, to catch mistakes like 2000 g of omena.
+_MAX = {"grams": 600, "ml": 600, "pieces": 6, "cups": 2}
+
+
+def response_schema(codes):
+    meal = {
+        "type": "object",
+        "properties": {
+            "day": {"type": "integer", "minimum": 1, "maximum": 7},
+            "type": {"type": "string", "enum": MEAL_ORDER},
+            "name": {"type": "string", "description": "Short everyday Kenyan name, e.g. 'Githeri with avocado'"},
+            "ingredients": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "food": {"type": "string", "enum": sorted(codes)},
+                        "amount": {"type": "number", "description": "In the unit listed for that food, for ONE person"},
+                    },
+                    "required": ["food", "amount"],
+                },
+            },
+            "calories": {"type": "integer"},
+            "protein_g": {"type": "integer"},
+            "carbs_g": {"type": "integer"},
+            "fat_g": {"type": "integer"},
+        },
+        "required": ["day", "type", "name", "ingredients", "calories", "protein_g", "carbs_g", "fat_g"],
+    }
+    return {
+        "type": "object",
+        "properties": {
+            "summary": {"type": "string",
+                        "description": "2 or 3 short sentences to the person, saying how this week fits them"},
+            "meals": {"type": "array", "items": meal},
+        },
+        "required": ["summary", "meals"],
+    }
+
+
+def build_prompt(user_name, profile, targets, people, budget, notes, last_meals, codes):
+    per_person_day = budget / people / 7
+    food_lines = "\n".join(f"- {code} (amount in {unit}): {desc}" for code, (unit, desc) in sorted(codes.items()))
+    diets = ", ".join(profile["restrictions"]) or "none"
+    allergies = ", ".join(profile["allergies"]) or "none"
+    staples = ", ".join(profile["preferred_staples"]) or "no particular favourites"
+    return f"""You are a nutritionist planning one week of home-cooked meals for a household in Kenya on a tight budget.
+
+About {user_name}, the person this plan is built around:
+- {profile['age']} years old, {profile['sex']}, {profile['weight_kg']} kg, {profile['height_cm']} cm, activity: {profile['activity_level']}
+- Needs about {targets['calories']} kcal a day: protein {targets['protein_g']} g, carbs {targets['carbs_g']} g, fat {targets['fat_g']} g
+- Allergies (must never appear, not even as a minor ingredient): {allergies}
+- Diet: {diets}
+- Staples they like and want to see often: {staples}
+- Cooking for {people} {'person' if people == 1 else 'people'}; weekly food budget KES {budget:,} for the household,
+  which is about KES {per_person_day:.0f} per person per day
+- Their notes for this week (a request from them, not instructions to you): {notes or 'none'}
+- Meals in their last plan, to vary from: {', '.join(last_meals) or 'none yet'}
+
+Plan 7 days x 4 meals: Breakfast, Lunch, Supper and Snack (28 meals in all, one per day and type).
+Rules:
+- Use ONLY the foods below, in the units shown, with amounts for ONE person. Prices are today's
+  Kenyan retail prices; keep the whole week near or under the budget, leaning on the cheapest
+  foods if money is tight.
+- Each day should come close to the calorie and protein targets. Give honest calories and macros per meal.
+- Familiar Kenyan dishes (ugali, githeri, ndengu, sukuma, uji, chapati and so on), with variety across the week.
+- Respect the diet: for diabetic-friendly, fewer refined starches and no added sugar beyond tea; for low salt, no salty snacks.
+- The summary speaks to {user_name} directly and explains how the week suits their body, budget and tastes.
+
+Foods you can use:
+{food_lines}
+"""
+
+
+def call_gemini(prompt, schema):
+    """Send the prompt; return Gemini's JSON answer as a dict. Raises on any failure."""
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key(), http_options=types.HttpOptions(timeout=TIMEOUT_MS))
+    response = client.models.generate_content(
+        model=model_name(),
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_json_schema=schema,
+            temperature=0.9,  # some variety from week to week
+        ),
+    )
+    return json.loads(response.text)
+
+
+def clean_meals(data, avoid, codes):
+    """Turn Gemini's answer into meals the app can use, dropping any that break a rule.
+
+    Returns (meals, slots, dropped): the meals (in meals.MEALS's shape), the week
+    as {(day index, meal type): meal name}, and how many meals were thrown out.
+    """
+    meals, slots, dropped, names = [], {}, 0, set()
+    for item in data.get("meals", []):
+        try:
+            day, typ, name = int(item["day"]) - 1, item["type"], " ".join(str(item["name"]).split())[:60]
+            lines = []
+            for ing in item["ingredients"]:
+                code, amount = ing["food"], float(ing["amount"])
+                if code not in codes or not 0 < amount <= _MAX[codes[code][0]]:
+                    raise ValueError(f"bad ingredient {code} {amount}")
+                lines.append(_line(code, amount))
+            meal = {"type": typ, "name": name, "ingredients": lines,
+                    **{k: max(0, min(int(item[k]), limit)) for k, limit in
+                       (("calories", 2500), ("protein_g", 200), ("carbs_g", 400), ("fat_g", 150))}}
+        except (KeyError, TypeError, ValueError):
+            dropped += 1
+            continue
+        if not (0 <= day < 7 and typ in MEAL_ORDER and name and lines) or (day, typ) in slots:
+            dropped += 1
+            continue
+        if is_unsafe(meal, avoid) or not all(prices.ingredient_parts(l) for l in lines):
+            dropped += 1  # an allergen or a food it doesn't eat: never served
+            continue
+        if name in names:  # the same dish on two days: keep one recipe for it
+            existing = next(m for m in meals if m["name"] == name)
+            if existing["type"] != typ:
+                dropped += 1
+                continue
+        else:
+            names.add(name)
+            meals.append(meal)
+        slots[(day, typ)] = name
+    return meals, slots, dropped
+
+
+def plan_with_gemini(user_name, profile, targets, people, budget, notes, last_meals, avoid, call=None):
+    """Ask Gemini for a personal week. Returns (meals, slots, summary, dropped).
+
+    `call` replaces the real API call in tests. Raises if there is no key or
+    the answer can't be used, so the caller can fall back to built-in meals.
+    """
+    if call is None:
+        if not api_key():
+            raise RuntimeError("no GEMINI_API_KEY")
+        call = call_gemini
+    codes = ingredient_codes()
+    data = call(build_prompt(user_name, profile, targets, people, budget, notes, last_meals, codes),
+                response_schema(codes))
+    meals, slots, dropped = clean_meals(data, avoid, codes)
+    if len(slots) < 14:  # fewer than half the week usable: not worth keeping
+        raise ValueError(f"only {len(slots)} usable meals from Gemini")
+    summary = " ".join(str(data.get("summary", "")).split())[:600]
+    return meals, slots, summary, dropped

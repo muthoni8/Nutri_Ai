@@ -17,6 +17,7 @@ from flask import Flask, abort, flash, g, redirect, render_template, request, se
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.security import check_password_hash
 
+import ai
 import db
 import meals
 import prices
@@ -105,6 +106,11 @@ BLANK_PROFILE = {"age": "", "sex": "", "weight_kg": "", "height_cm": "", "activi
                  "allergies": [], "restrictions": [], "weekly_budget_kes": "", "preferred_staples": []}
 
 
+def avoid_list(profile):
+    """Everything a plan must leave out: allergies, plus diets that rule out foods (vegetarian, vegan)."""
+    return list(profile["allergies"]) + [r for r in profile["restrictions"] if r.lower() in meals.AVOID_FOODS]
+
+
 def people_label(n):
     return "1 person" if n == 1 else f"{n} people"
 
@@ -116,7 +122,7 @@ def _short_date(d):
 def build_plan_view(row):
     """A stored plan (from db.get_plan) priced at today's prices, in the shape the templates use."""
     start = date.fromisoformat(row["start_date"])
-    days, shop, total = meals.assemble(row["slots"], row["people"], start)
+    days, shop, total = meals.assemble(row["slots"], row["people"], start, row["custom_meals"])
     budget = row["weekly_budget_kes"]
     fits = total <= budget
     days_with_meals = [d for d in days if d["meals"]] or days
@@ -131,7 +137,10 @@ def build_plan_view(row):
         "total_cost_kes": total,
         "fits_budget": fits,
         # When over budget: could cheaper meals fix it, or is even the cheapest week too dear?
-        "cheapest_kes": None if fits else meals.cheapest_week_cost(row["excluded_allergens"], row["people"]),
+        "cheapest_kes": None if fits else meals.cheapest_week_cost(row["excluded_allergens"], row["people"],
+                                                                   row["custom_meals"]),
+        "summary": row["summary"],
+        "source": row["source"],
         "avg_calories": round(sum(d["totals"]["calories"] for d in days_with_meals) / len(days_with_meals)),
         "excluded_allergens": row["excluded_allergens"],
         "days": days,
@@ -437,7 +446,7 @@ def profile():
         if not errors:
             db.save_profile(g.user["id"], submitted)
             flash("Profile saved.", "success")
-            cheapest = meals.cheapest_week_cost(submitted["allergies"], 1)
+            cheapest = meals.cheapest_week_cost(avoid_list(submitted), 1)
             if submitted["weekly_budget_kes"] < cheapest:
                 flash(f"Heads up: the cheapest week we can plan for one person costs KES {cheapest:,} at today's prices, "
                       f"more than your KES {submitted['weekly_budget_kes']:,} budget. "
@@ -457,10 +466,6 @@ def profile():
         dietary_restrictions=meals.DIETARY_RESTRICTIONS,
         kenyan_staples=meals.KENYAN_STAPLES,
     ), (400 if request.method == "POST" else 200)
-
-
-def people_label(n):
-    return "1 person" if n == 1 else f"{n} people"
 
 
 def parse_budget(form):
@@ -519,7 +524,7 @@ def generate_plan():
         error = error or budget_error or date_error
         if not error:
             # Refuse up front rather than make a plan that goes over the budget.
-            cheapest = meals.cheapest_week_cost(profile["allergies"], household)
+            cheapest = meals.cheapest_week_cost(avoid_list(profile), household)
             if budget < cheapest:
                 error = (f"KES {budget:,} isn't enough for 7 days of meals for {people_label(household)} at today's "
                          f"prices. The cheapest week we can plan costs KES {cheapest:,}. "
@@ -529,11 +534,28 @@ def generate_plan():
             return render_template(
                 "plans/generate.html", profile=profile, targets=daily_targets(profile), form=request.form
             ), 400
-        # TODO: build the prompt (for `household` people), call Gemini with a JSON response
-        # schema, check allergens and run the same budget fit before saving.
-        slots, _ = meals.pick_week(random.randrange(1, 2**31), profile["allergies"], None, budget, household)
         notes = request.form.get("notes", "").strip()[:300]
-        plan_id = db.create_plan(g.user["id"], start.isoformat(), household, budget, profile["allergies"], notes, slots)
+        avoid = avoid_list(profile)
+        custom, wanted, summary, source = [], None, "", "builtin"
+        try:
+            # Gemini plans the week around this person; the app still checks every meal.
+            custom, wanted, summary, dropped = ai.plan_with_gemini(
+                g.user["name"], profile, daily_targets(profile), household, budget, notes,
+                db.recent_meal_names(g.user["id"]), avoid)
+            source = "gemini"
+            if dropped:
+                app.logger.info("Gemini plan: %d meals dropped by the safety checks", dropped)
+        except Exception as e:  # no key, network, quota, a bad answer: fall back to built-in meals
+            if ai.api_key():
+                app.logger.warning("Gemini plan failed, using built-in meals: %s", e)
+                flash("We couldn't reach the meal planner just now, so this week uses our standard meals. "
+                      "Try a new plan later for one made around you.", "info")
+        # The same budget fit either way: Gemini's week is the starting point, and any slot
+        # it left empty or that costs too much is filled from its other meals and the built-in ones.
+        slots, _ = meals.pick_week(random.randrange(1, 2**31), avoid, None, budget, household,
+                                   extra=custom, start_with=wanted)
+        plan_id = db.create_plan(g.user["id"], start.isoformat(), household, budget, avoid, notes, slots,
+                                 custom, summary, source)
         plan = load_plan(plan_id)
         flash(f"Your 7-day plan for {people_label(household)} is ready: KES {plan['total_cost_kes']:,} "
               f"of your KES {budget:,} budget.", "success")
@@ -568,11 +590,13 @@ def _latest_or_404(plan_id):
 @login_required
 def shuffle_plan(plan_id):
     row = _latest_or_404(plan_id)
-    profile = current_profile() or {"allergies": row["excluded_allergens"]}
+    profile = current_profile()
+    avoid = avoid_list(profile) if profile else row["excluded_allergens"]
     keep = {k: v["name"] for k, v in db.eaten_meals(plan_id).items() if row["slots"].get(k) == v["name"]}
-    slots, fits = meals.pick_week(random.randrange(1, 2**31), profile["allergies"], keep,
-                                  row["weekly_budget_kes"], row["people"])
-    db.replace_meals(plan_id, slots, profile["allergies"])
+    # Shuffles draw on this plan's own Gemini meals as well as the built-in ones.
+    slots, fits = meals.pick_week(random.randrange(1, 2**31), avoid, keep,
+                                  row["weekly_budget_kes"], row["people"], extra=row["custom_meals"])
+    db.replace_meals(plan_id, slots, avoid)
     if fits:
         flash("Meals reshuffled. Meals you have already eaten stay as they are, your allergies are still "
               "left out, and the week is still within budget.", "success")
