@@ -7,6 +7,7 @@ plan's budget. The Gemini call is still a TODO in generate_plan.
 import os
 import random
 import re
+import sqlite3
 from datetime import date, datetime
 from functools import wraps
 from urllib.parse import urlsplit
@@ -29,7 +30,13 @@ db.init_app(app)
 def load_request_state():
     if request.endpoint == "static":
         return
-    prices.use_foods(db.load_foods())  # so a price changed in the database shows up straight away
+    try:
+        foods = db.load_foods()
+    except sqlite3.OperationalError:
+        # The database file was deleted or emptied while the app was running: rebuild it.
+        db.setup()
+        foods = db.load_foods()
+    prices.use_foods(foods)  # so a price changed in the database shows up straight away
     user = db.user_by_id(session["user_id"]) if "user_id" in session else None
     g.user = dict(user) if user else None
     if user is None:
