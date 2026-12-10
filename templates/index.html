@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Eat well on your budget{% endblock %}
+{% block body_class %}page-landing{% endblock %}
+
+{% block content %}
+<section class="hero hero-photo">
+  {#- Background photo: a Kenyan home meal (ugali, stew and more in enamel sufurias) by
+      Victor Birai on Unsplash, saved in static/img. Tall crop for phones, wide crop for
+      larger screens. Decorative, so alt="". -#}
+  <div class="hero-bg" aria-hidden="true">
+    <picture>
+      <source media="(min-width: 860px)"
+              srcset="{{ url_for('static', filename='img/hero-meal-wide-1280.webp') }} 1280w, {{ url_for('static', filename='img/hero-meal-wide-1920.webp') }} 1920w"
+              sizes="100vw">
+      <img src="{{ url_for('static', filename='img/hero-meal-tall-640.webp') }}"
+           width="640" height="800" alt="" fetchpriority="high" decoding="async">
+    </picture>
+  </div>
+
+  <div class="hero-text">
+    <p class="eyebrow">Free · Built around Kenyan food</p>
+    <h1>A week of healthy meals that fits your budget.</h1>
+    <p class="lead">Tell NutriAI your age, weight, allergies and how much you can spend on food each week. It makes you a 7-day meal plan from foods you can buy locally, plus a shopping list in shillings.</p>
+    <div class="hero-actions">
+      <a class="btn btn-lg" href="{{ url_for('register') }}">Create a free account</a>
+      <a class="btn btn-lg btn-ghost" href="{{ url_for('login') }}">I have an account</a>
+    </div>
+  </div>
+</section>
+
+{#- Sample day: sits just below the hero and slides into view as you scroll to it
+    (main.js adds .is-visible; without JS it is simply shown). -#}
+<section class="sample-day" aria-labelledby="sample-heading" data-reveal>
+  <div class="sample-day-text">
+    <p class="eyebrow">A sample day</p>
+    <h2 id="sample-heading">Here's what one day of your plan could look like</h2>
+    <p class="muted">Every day lists four meals with what they cost in shillings, sized to your energy needs and leaving out anything you're allergic to.</p>
+  </div>
+  <div class="hero-card card">
+    <div class="hero-card-head">
+      <strong>Tuesday</strong>
+      <span class="pill">KES 220</span>
+    </div>
+    <ul class="mini-meals">
+      <li><span>Breakfast</span>Boiled sweet potatoes &amp; tea</li>
+      <li><span>Lunch</span>Ugali, sukuma wiki &amp; beans</li>
+      <li><span>Supper</span>Chapati &amp; cabbage with eggs</li>
+      <li><span>Snack</span>Pawpaw slice</li>
+    </ul>
+    <p class="muted small">≈ 1,785 kcal · no peanuts</p>
+  </div>
+</section>
+
+<section class="features" aria-labelledby="how-heading">
+  <h2 id="how-heading">How it works</h2>
+  {#- Photos are from Unsplash, saved in static/img (no CDN). Credits are in the README. -#}
+  {%- set steps = [
+    {"title": "Set up your profile",
+     "text": "Your age, sex, height, weight and how active you are tell us how much energy you need each day.",
+     "img": "step-profile", "alt": "A smiling woman holding up her phone"},
+    {"title": "Add allergies and a budget",
+     "text": "Foods you can't eat are always left out, and the whole week stays under the amount you set in KES.",
+     "img": "step-market", "alt": "A busy Kenyan market with stalls of tomatoes and green bananas"},
+    {"title": "Get your plan",
+     "text": "Breakfast, lunch, supper and a snack for 7 days, with the cost and calories of each meal and one shopping list.",
+     "img": "step-meal", "alt": "Ugali, fried fish and kachumbari served on the table"},
+  ] -%}
+  <ol class="steps">
+    {% for s in steps %}
+    <li class="card step-card">
+      <img src="{{ url_for('static', filename='img/' ~ s.img ~ '-640.webp') }}"
+           srcset="{{ url_for('static', filename='img/' ~ s.img ~ '-400.webp') }} 400w, {{ url_for('static', filename='img/' ~ s.img ~ '-640.webp') }} 640w"
+           sizes="(min-width: 860px) 330px, 100vw"
+           width="640" height="427" alt="{{ s.alt }}" loading="lazy" decoding="async">
+      <div class="step-body">
+        <span class="step-num">{{ loop.index }}</span>
+        <h3>{{ s.title }}</h3>
+        <p>{{ s.text }}</p>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+
+{#- FAQs: native <details>, so every answer opens with JavaScript off too. -#}
+<section class="faq" id="faq" aria-labelledby="faq-heading">
+  <div class="faq-intro">
+    <p class="eyebrow">FAQs</p>
+    <h2 id="faq-heading">Questions people ask</h2>
+    <p class="muted">Still unsure? <a href="{{ url_for('register') }}">Make a free account</a> and try a plan. You can change your details at any time.</p>
+  </div>
+  {%- set faqs = [
+    ("Is NutriAI really free?",
+     "Yes. Making an account, building meal plans and getting your shopping list don't cost anything."),
+    ("How does it know how much I should eat?",
+     "It uses your age, sex, height, weight and how active you are to estimate the energy your body needs each day (the Mifflin-St Jeor formula, which health workers use widely). Each day of your plan is sized to that number."),
+    ("What if my budget is very small?",
+     "You can set a weekly budget from KES 300 upwards, and the whole week stays under it. Smaller budgets lean more on low-cost staples like ugali, beans, sukuma wiki, ndengu and omena, so the meals are simpler but still balanced."),
+    ("Where do the food prices come from?",
+     "Mostly from the Kenya National Bureau of Statistics, which publishes average shop and market prices for foods like maize flour, beans, sukuma wiki, milk and tomatoes every month. For foods it doesn't cover, we use market-price websites and mark those as estimates. Prices in your area may be a little higher or lower."),
+    ("Will it leave out foods I'm allergic to?",
+     "Yes. Add your allergies to your profile and any meal containing them is left out of your plan. Always check packet labels as well, especially for serious allergies."),
+    ("I'm vegetarian, eat halal or have diabetes. Can it still help?",
+     "Yes. In your profile you can choose vegetarian, vegan, no pork, halal, low salt or diabetic-friendly, and pick the staples you like to eat. Your plans follow those choices."),
+    ("What if I don't like a meal in my plan?",
+     "Press \"Shuffle meals\" on your plan to get new meals for the week, or update the staples you like in your profile before making your next plan."),
+    ("Do I need internet all the time?",
+     "Only to make a new plan. Plans you've already opened keep working when you're offline, and you can print your shopping list to take to the market."),
+    ("Is this medical advice?",
+     "No. NutriAI is a planning and learning aid. If you are pregnant, have a medical condition or are on a special diet from a doctor, speak to a qualified health worker first."),
+  ] -%}
+  <div class="faq-list">
+    {% for q, a in faqs %}
+    <details class="faq-item">
+      <summary>{{ q }}</summary>
+      <p>{{ a }}</p>
+    </details>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

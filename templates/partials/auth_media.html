@@ -1,0 +1,31 @@
+{#- Media side of the log in / sign up screens: a short looping video of someone enjoying a
+    meal and a rotating line about what NutriAI does.
+    All files live in the project:
+      static/video/auth-meal-720.mp4  (desktop half, ~950 KB)
+      static/video/auth-meal-360.mp4  (phone banner, ~215 KB)
+      static/img/auth-meal-poster-720/360.webp  (first frame, shown until the video plays)
+    The <video> has no src in the HTML: main.js picks the right size and starts it, unless the
+    visitor asked for reduced motion or data saving. Without JS the still poster shows, and no
+    video is downloaded. Media is decorative (aria-hidden); the rotating lines are real text. -#}
+<aside class="auth-media auth-media-video" data-hero-fx aria-label="What NutriAI does">
+  <div class="hero-bg" aria-hidden="true">
+    <picture>
+      <source media="(min-width: 860px)" srcset="{{ url_for('static', filename='img/auth-meal-poster-720.webp') }}">
+      <img src="{{ url_for('static', filename='img/auth-meal-poster-360.webp') }}"
+           width="360" height="640" alt="" decoding="async" fetchpriority="high">
+    </picture>
+    <video class="auth-video" muted loop playsinline preload="none" disablepictureinpicture tabindex="-1"
+           data-auth-video
+           data-src-lg="{{ url_for('static', filename='video/auth-meal-720.mp4') }}"
+           data-src-sm="{{ url_for('static', filename='video/auth-meal-360.mp4') }}"></video>
+  </div>
+
+  <div class="auth-media-caption">
+    <p class="auth-media-kicker">Why NutriAI</p>
+    <ul class="auth-rotator">
+      <li>Seven days of Kenyan meals, planned for you.</li>
+      <li>Every plan stays inside your weekly budget in shillings.</li>
+      <li>Foods you're allergic to are always left out.</li>
+    </ul>
+  </div>
+</aside>

@@ -1,0 +1,14 @@
+{# Needs `latest_plan` or `plan` and `used` (percent of budget spent) in scope.
+   Optional: `meter_amount` and `meter_budget` (KES) to show something other than the plan's cost. #}
+{% set p = plan or latest_plan %}
+{% set m_amount = meter_amount if meter_amount is defined else p.total_cost_kes %}
+{% set m_budget = meter_budget if meter_budget is defined else p.weekly_budget_kes %}
+<div class="meter {{ 'meter-over' if used > 100 else '' }}">
+  <div class="meter-labels">
+    <span>KES {{ "{:,}".format(m_amount) }} of {{ "{:,}".format(m_budget) }}</span>
+    <span>{{ used }}%</span>
+  </div>
+  <div class="meter-track" role="meter" aria-label="Budget used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ [used, 100] | min }}">
+    <div class="meter-fill" style="width: {{ [used, 100] | min }}%"></div>
+  </div>
+</div>

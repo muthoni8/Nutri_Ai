@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Where our prices come from{% endblock %}
+{% block body_class %}page-dash{% endblock %}
+
+{% set kind_label = {"official": "KNBS", "derived": "From KNBS", "estimate": "Estimate", "placeholder": "Needs a source"} %}
+
+{% block content %}
+<div class="dash-view">
+  <header class="view-head">
+    <div>
+      <h1>Where our prices come from</h1>
+      <p class="view-sub">Every meal cost and shopping-list total is worked out from the prices below, per person.</p>
+    </div>
+  </header>
+
+  <section class="dash-card price-key" aria-label="How much to trust each price">
+    <dl>
+      <div><dt><span class="kind kind-official">KNBS</span></dt><dd>Average retail price from the Kenya National Bureau of Statistics monthly survey. <strong>{{ counts.official }}</strong> foods.</dd></div>
+      <div><dt><span class="kind kind-derived">From KNBS</span></dt><dd>Worked out from KNBS prices, like githeri from maize and beans. <strong>{{ counts.derived }}</strong>.</dd></div>
+      <div><dt><span class="kind kind-estimate">Estimate</span></dt><dd>From market-price websites, not an official survey. Your local price may differ. <strong>{{ counts.estimate }}</strong>.</dd></div>
+      <div><dt><span class="kind kind-placeholder">Needs a source</span></dt><dd>No published price found yet, so a typical market figure is used. <strong>{{ counts.placeholder }}</strong>.</dd></div>
+    </dl>
+  </section>
+
+  <section class="dash-card" aria-label="Food prices">
+    {% set ns = namespace(cat="") %}
+    <ul class="price-list">
+      {% for f in foods %}
+        {% if f.category != ns.cat %}
+          {% set ns.cat = f.category %}
+          <li class="price-group"><h2>{{ f.category }}</h2></li>
+        {% endif %}
+        <li class="price-row">
+          <span class="price-name">{{ f.name }}</span>
+          <span class="price-kes">{{ price_label(f) }}</span>
+          <span class="price-src">
+            <span class="kind kind-{{ f.kind }}">{{ kind_label[f.kind] }}</span>
+            {% if f.url %}<a href="{{ f.url }}" rel="noopener" target="_blank">{{ f.source }}</a>{% endif %}
+            {% if f.note %}<span class="price-note">{{ f.note }}</span>{% endif %}
+          </span>
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="price-foot">KNBS figures are national averages; prices in your town or market can be higher or lower. Last checked 10 Dec 2026.</p>
+  </section>
+</div>
+{% endblock %}

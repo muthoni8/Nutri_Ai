@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Create account{% endblock %}
+{% block body_class %}page-auth{% endblock %}
+{# Messages are shown inside the form column instead of above the page #}
+{% block flashes %}{% endblock %}
+
+{% block content %}
+<div class="auth-split">
+  <section class="auth-form-side">
+    <div class="auth">
+      {% include "partials/flashes.html" %}
+      <h1>Create your account</h1>
+      <p class="muted">It's free. No subscription, ever.</p>
+
+      <form method="post" class="form" novalidate data-validate>
+        <div class="field">
+          <label for="name">Full name</label>
+          <input id="name" name="name" type="text" autocomplete="name" required value="{{ name or '' }}">
+        </div>
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required value="{{ email or '' }}">
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <div class="input-with-action">
+            <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required aria-describedby="password-hint">
+            <button type="button" class="link-btn" data-toggle-password="password">Show</button>
+          </div>
+          <p id="password-hint" class="hint">At least 8 characters.</p>
+        </div>
+        <div class="field">
+          <label for="confirm_password">Confirm password</label>
+          <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required data-match="password">
+        </div>
+        <button class="btn btn-block" type="submit">Create account</button>
+      </form>
+
+      <p class="auth-switch">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>
+    </div>
+  </section>
+
+  {% include "partials/auth_media.html" %}
+</div>
+{% endblock %}

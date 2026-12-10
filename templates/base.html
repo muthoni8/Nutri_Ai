@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="NutriAI: budget-friendly, AI-generated weekly meal plans built around Kenyan foods.">
+  <title>{% block title %}NutriAI{% endblock %} · NutriAI</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="{{ url_for('dashboard' if current_user else 'index') }}">
+        {#- Logo: a bowl with two leaves and a sun, drawn inline so it costs no extra request -#}
+        <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+          <circle class="bm-sun" cx="40" cy="8" r="5" fill="#ffc93c"/>
+          <g class="bm-leaves">
+            <path d="M24 23C24 14 18 8 9 8c0 9 6 15 15 15z" fill="#9bbf4a"/>
+            <path d="M24 23c0-6 4-11 10-11 0 6-4 11-10 11z" fill="#6b8a2a"/>
+          </g>
+          <path d="M4 23h40a20 20 0 0 1-40 0z" fill="currentColor"/>
+          <path class="bm-rim" d="M11 29.5h26" stroke="#fff" stroke-opacity=".35" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-word">Nutri<span class="brand-ai">AI</span></span>
+      </a>
+
+      <button class="nav-toggle" aria-controls="site-nav" aria-expanded="false" data-nav-toggle>
+        <span class="visually-hidden">Menu</span>
+        <span class="nav-toggle-bar" aria-hidden="true"></span>
+      </button>
+
+      <nav id="site-nav" class="site-nav" aria-label="Main">
+        {% if current_user %}
+          {% set ep = request.endpoint %}
+          {#- Dashboard with its sections in a dropdown. It opens on hover and on keyboard
+              focus (CSS), and with the small arrow button on touch screens (main.js).
+              In the phone menu the sections are simply listed under Dashboard. -#}
+          {% set dash_view = request.args.get('view', 'overview') if ep == 'dashboard' else '' %}
+          <div class="nav-dd" data-nav-dd>
+            <a href="{{ url_for('dashboard') }}" class="nav-dd-link" {% if ep == 'dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+            <button class="nav-dd-toggle" type="button" aria-expanded="false" aria-controls="dash-sections" data-nav-dd-toggle>
+              <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="visually-hidden">Show dashboard sections</span>
+            </button>
+            <ul class="nav-dd-menu" id="dash-sections">
+              {% for key, label, hint in [
+                ("overview", "Overview", "Today at a glance"),
+                ("meals", "Meals", "Your week, day by day"),
+                ("budget", "Budget", "What you've spent and what's left"),
+                ("shopping", "Shopping list", "What to buy this week"),
+                ("plans", "Past plans", "Earlier weeks"),
+              ] %}
+                <li>
+                  <a href="{{ url_for('dashboard', view=key) if key != 'overview' else url_for('dashboard') }}" {% if dash_view == key %}aria-current="true"{% endif %}>
+                    <span class="nav-dd-label">{{ label }}</span>
+                    <span class="nav-dd-hint">{{ hint }}</span>
+                  </a>
+                </li>
+              {% endfor %}
+            </ul>
+          </div>
+          <a href="{{ url_for('generate_plan') }}" {% if ep == 'generate_plan' %}aria-current="page"{% endif %}>New plan</a>
+          <a href="{{ url_for('plan_history') }}" {% if ep in ('plan_history', 'view_plan') %}aria-current="page"{% endif %}>My plans</a>
+          <a href="{{ url_for('profile') }}" {% if ep == 'profile' %}aria-current="page"{% endif %}>Profile</a>
+          <a class="nav-muted" href="{{ url_for('logout') }}">Log out</a>
+        {% else %}
+          <a href="{{ url_for('login') }}">Log in</a>
+          <a class="btn btn-sm" href="{{ url_for('register') }}">Get started</a>
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+
+  <div class="offline-banner" role="status" hidden data-offline-banner>
+    You're offline. Your saved plans still work, but you need a connection to make a new one.
+  </div>
+
+  <main id="main" class="container main">
+    {#- Pages can move the messages elsewhere by overriding this block (the log in and
+        sign up pages show them inside the form column). -#}
+    {% block flashes %}{% include "partials/flashes.html" %}{% endblock %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>NutriAI is a planning and education aid, not medical advice. For a medical condition, see a qualified health worker.</p>
+    </div>
+  </footer>
+
+  <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

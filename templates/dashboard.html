@@ -1,0 +1,276 @@
+{% extends "base.html" %}
+{% block title %}{{ {"overview": "Dashboard", "meals": "Meals", "budget": "Budget", "shopping": "Shopping list", "plans": "Past plans"}[view] }}{% endblock %}
+{% block body_class %}page-dash{% endblock %}
+
+{#- Small line icons, drawn inline so they cost no extra requests -#}
+{% macro icon(name) -%}
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  {%- if name == "cart" %}<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.7a1 1 0 0 0 1-.8L21 7H6"/>
+  {%- elif name == "plus" %}<path d="M12 5v14M5 12h14"/>
+  {%- elif name == "shuffle" %}<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>
+  {%- endif -%}
+</svg>
+{%- endmacro %}
+
+{% macro kes(n) %}KES {{ "{:,}".format(n) }}{% endmacro %}
+
+{% block content %}
+{% set plan = latest_plan %}
+{% set sel = today_idx if today_idx < days | length else 0 %}
+{% set has_today = today_idx < days | length %}
+
+{#- One section is shown at a time. People pick it from the "Dashboard" dropdown in the
+    header (base.html); each section is a plain link, /dashboard?view=... -#}
+<div class="dash-view">
+
+  {# ================= Overview ================= #}
+  {% if view == "overview" %}
+    <header class="dash-hello">
+      <p class="dash-date">{{ today_label }}</p>
+      <h1>{{ greeting }}, {{ current_user.name }}.</h1>
+      <p class="dash-note">
+        {%- if budget_left >= 0 %}
+          This week's plan costs {{ kes(plan.total_cost_kes) }}, which leaves
+          <strong class="text-ok">{{ kes(budget_left) }} to spare</strong> from your budget.
+        {%- else %}
+          This week's plan costs {{ kes(plan.total_cost_kes) }}, which is
+          <strong class="text-over">{{ kes(-budget_left) }} over</strong> your budget. A new plan or a bigger budget will fix that.
+        {%- endif %}
+      </p>
+    </header>
+
+    {% if has_today %}
+      {% set today = days[today_idx] %}
+      {#- One dot per meal today, filled in its meal colour once eaten -#}
+      {% set dots %}<span class="today-dots" aria-hidden="true">
+        {%- for tm in today.meals %}<span class="today-dot meal-{{ tm.type | lower }} {{ 'is-done' if (today_idx ~ ':' ~ tm.type) in eaten }}"></span>{% endfor -%}
+      </span>{% endset %}
+      <section class="dash-today {{ 'is-done' if not next_meal }}" aria-labelledby="today-title">
+        {% if next_meal %}
+          {% set di = today_idx %}{% set m = next_meal %}{% set is_eaten = false %}
+          <div class="today-main">
+            <p class="today-label" id="today-title">Up next · <span class="meal-word meal-{{ m.type | lower }}">{{ m.type }}</span></p>
+            <p class="today-name">{{ m.name }}</p>
+            <p class="today-meta">{{ m.calories }} kcal · {{ kes(m.cost_kes) }}</p>
+            <ul class="ing-list" aria-label="What's in it">
+              {% for ing in m.ingredients %}
+                {% set food, amount = ing | split_amount %}
+                <li><span>{{ food }}</span>{% if amount %}<span class="ing-amt">{{ amount }}</span>{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </div>
+          <div class="today-action">
+            {% with back = "dashboard" %}{% include "partials/eat_button.html" %}{% endwith %}
+            <span class="today-count">{{ dots }}{{ today_eaten }} of {{ today.meals | length }} eaten today</span>
+          </div>
+        {% else %}
+          <div class="today-main">
+            <p class="today-label" id="today-title">Today {{ dots }}</p>
+            <p class="today-name">That's every meal for today. Well done.</p>
+            {% if today_idx + 1 < days | length %}
+              <p class="today-meta">Tomorrow's meals are ready under <a href="{{ url_for('dashboard', view='meals') }}#dpanel-{{ today_idx + 2 }}">Meals</a>.</p>
+            {% else %}
+              <p class="today-meta">That's the last day of this plan. <a href="{{ url_for('generate_plan') }}">Make next week's plan</a>.</p>
+            {% endif %}
+          </div>
+        {% endif %}
+      </section>
+    {% endif %}
+
+    <section class="dash-ledger" aria-label="This week in numbers">
+      <div class="ledger-cell">
+        <span class="ledger-label">You need</span>
+        <span class="ledger-value">{{ "{:,}".format(targets.calories) }}<small> kcal a day</small></span>
+        <span class="ledger-sub">The plan gives you {{ "{:,}".format(plan.avg_calories) }} on average</span>
+      </div>
+      <div class="ledger-cell">
+        <span class="ledger-label">Spent so far</span>
+        <span class="ledger-value">{{ "{:,}".format(spent) }}<small> of {{ "{:,}".format(profile.weekly_budget_kes) }} KES</small></span>
+        <span class="ledger-bar {{ 'is-over' if spent_pct > 100 }}" aria-hidden="true"><span style="width: {{ [spent_pct, 100] | min }}%"></span></span>
+      </div>
+      <div class="ledger-cell">
+        <span class="ledger-label">Daily food money</span>
+        <span class="ledger-value">{{ targets.daily_budget_kes }}<small> KES</small></span>
+        <span class="ledger-sub">{{ days[sel].day }}'s meals cost {{ days[sel].totals.cost_kes }}</span>
+      </div>
+      <div class="ledger-cell">
+        <span class="ledger-label">Always left out</span>
+        <span class="ledger-value ledger-words">{{ profile.allergies | join(", ") if profile.allergies else "Nothing yet" }}</span>
+        <a class="ledger-sub" href="{{ url_for('profile') }}">Change allergies</a>
+      </div>
+    </section>
+
+    <p class="dash-about">
+      Planned for {{ profile.age }} years, {{ profile.weight_kg }} kg, {{ profile.height_cm }} cm,
+      {{ activity_label | lower }}. Your body uses about {{ "{:,}".format(targets.bmr) }} kcal a day at rest.
+      <a href="{{ url_for('profile') }}">Edit your details</a>
+    </p>
+
+  {# ================= Meals ================= #}
+  {% elif view == "meals" %}
+    <header class="view-head">
+      <div>
+        <h1>This week's meals</h1>
+        <p class="view-sub">{{ plan.title }} · made {{ plan.created_at }}</p>
+      </div>
+      <div class="dash-card-tools">
+        <form method="post" action="{{ url_for('shuffle_plan', plan_id=plan.id) }}">
+          <input type="hidden" name="back" value="dashboard">
+          <input type="hidden" name="view" value="meals">
+          <button class="btn btn-ghost btn-sm" type="submit" title="Pick new meals for the week">{{ icon("shuffle") }}Shuffle</button>
+        </form>
+        <a class="text-link" href="{{ url_for('view_plan', plan_id=plan.id) }}">Full plan</a>
+      </div>
+    </header>
+
+    <section class="dash-card" aria-label="Meals by day">
+      <div class="tabs" data-tabs>
+        <div class="week-strip" role="tablist" aria-label="Days of the week">
+          {% for d in days %}
+            <button role="tab" id="dtab-{{ loop.index }}" aria-controls="dpanel-{{ loop.index }}"
+                    aria-selected="{{ 'true' if loop.index0 == sel else 'false' }}" {% if loop.index0 != sel %}tabindex="-1"{% endif %}
+                    class="{{ 'is-today' if loop.index0 == today_idx }}">
+              <span class="ws-day" aria-hidden="true">{{ d.day[:3] }}</span>
+              <span class="ws-sub" aria-hidden="true">{{ 'Today' if loop.index0 == today_idx else d.totals.cost_kes }}</span>
+              <span class="visually-hidden">{{ d.day }}{% if loop.index0 == today_idx %} (today){% endif %}</span>
+            </button>
+          {% endfor %}
+        </div>
+
+        {% for d in days %}
+          {% set di = loop.index0 %}
+          <div role="tabpanel" id="dpanel-{{ loop.index }}" aria-labelledby="dtab-{{ loop.index }}" class="day" {% if di != sel %}hidden{% endif %}>
+            <p class="day-line">
+              <strong>{{ d.day }}</strong>
+              <span>{{ "{:,}".format(d.totals.calories) }} of {{ "{:,}".format(targets.calories) }} kcal</span>
+              <span class="{{ 'text-over' if d.cost_pct > 100 }}">{{ kes(d.totals.cost_kes) }} of {{ targets.daily_budget_kes }}</span>
+            </p>
+
+            <ol class="meals">
+              {% for m in d.meals %}
+                {% set is_eaten = (di ~ ":" ~ m.type) in eaten %}
+                {% set is_next = next_meal and di == today_idx and m.type == next_meal.type %}
+                <li class="meal meal-{{ m.type | lower }} {{ 'is-eaten' if is_eaten }} {{ 'is-next' if is_next }}">
+                  <div class="meal-text">
+                    <span class="meal-word meal-{{ m.type | lower }}">{{ m.type }}{% if is_next %}<span class="meal-now"> · up next</span>{% endif %}</span>
+                    <span class="meal-name">{{ m.name }}</span>
+                    <ul class="ing-list meal-ings" aria-label="What's in it">
+                      {% for ing in m.ingredients %}
+                        {% set food, amount = ing | split_amount %}
+                        <li><span>{{ food }}</span>{% if amount %}<span class="ing-amt">{{ amount }}</span>{% endif %}</li>
+                      {% endfor %}
+                    </ul>
+                  </div>
+                  <div class="meal-side">
+                    <span class="meal-nums">{{ m.calories }} kcal <span>· {{ kes(m.cost_kes) }}</span></span>
+                    {% with back = "dashboard" %}{% include "partials/eat_button.html" %}{% endwith %}
+                  </div>
+                </li>
+              {% endfor %}
+            </ol>
+
+            <div class="nutrients" aria-label="Nutrients for {{ d.day }}, against your daily target">
+              {% for n in d.macros %}
+                {% set word = {"low": "a bit low", "ok": "on target", "high": "a bit high"}[n.status] %}
+                <span class="nutrient is-{{ n.status }}">
+                  {{ n.label }} <strong>{{ n.got }}g</strong><span class="nutrient-of"> / {{ n.target }}g</span>
+                  <em>{{ word }}</em>
+                </span>
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+
+  {# ================= Budget ================= #}
+  {% elif view == "budget" %}
+    <header class="view-head">
+      <div>
+        <h1>Your budget</h1>
+        <p class="view-sub">{{ kes(profile.weekly_budget_kes) }} a week, about {{ kes(targets.daily_budget_kes) }} a day</p>
+      </div>
+      <a class="text-link" href="{{ url_for('profile') }}">Change budget</a>
+    </header>
+
+    <section class="dash-card" aria-label="Money spent this week">
+      {% set used = spent_pct %}
+      {% set meter_amount = spent %}
+      {% set meter_budget = profile.weekly_budget_kes %}
+      {% include "partials/budget_meter.html" %}
+      <dl class="budget-lines">
+        <div><dt>Spent so far</dt><dd>{{ kes(spent) }}</dd></div>
+        <div><dt>Left to spend</dt><dd class="{{ 'text-over' if spend_left < 0 }}">{{ kes(spend_left) }}</dd></div>
+        <div><dt>Meals eaten</dt><dd>{{ meals_eaten }} of {{ meal_count }}</dd></div>
+        <div><dt>Whole plan costs</dt><dd>{{ kes(plan.total_cost_kes) }}</dd></div>
+      </dl>
+      <p class="hint">Tap <strong>I ate this</strong> on a meal and its cost comes off what's left.</p>
+    </section>
+
+    <section class="dash-card" aria-labelledby="days-cost-title">
+      <h2 id="days-cost-title">Cost of each day</h2>
+      <ul class="day-costs">
+        {% for d in days %}
+          <li class="{{ 'is-today' if loop.index0 == today_idx }}">
+            <span class="dc-day">{{ d.day }}{% if loop.index0 == today_idx %} <small>today</small>{% endif %}</span>
+            <span class="dc-bar" aria-hidden="true"><span class="{{ 'is-over' if d.cost_pct > 100 }}" style="width: {{ [d.cost_pct, 100] | min }}%"></span></span>
+            <span class="dc-kes {{ 'text-over' if d.cost_pct > 100 }}">{{ kes(d.totals.cost_kes) }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+      <p class="hint">The bar fills up to your daily food money of {{ kes(targets.daily_budget_kes) }}.</p>
+    </section>
+
+  {# ================= Shopping list ================= #}
+  {% elif view == "shopping" %}
+    <header class="view-head">
+      <div>
+        <h1>What to buy</h1>
+        <p class="view-sub">Everything for the {{ plan.title[:1] | lower }}{{ plan.title[1:] }}, grouped the way a market is laid out</p>
+      </div>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('view_plan', plan_id=plan.id) }}#panel-shop">{{ icon("cart") }}Tick-off list</a>
+    </header>
+
+    <section class="dash-card" aria-label="Shopping list by group">
+      <ul class="aisles">
+        {% for s in spend %}
+          <li>
+            <div class="aisle-top">
+              <span class="aisle-name">{{ s.category }}</span>
+              <span class="aisle-kes">{{ kes(s.kes) }} <small>· {{ s.share }}%</small></span>
+            </div>
+            <span class="aisle-items">{{ s.foods | join(", ") }}</span>
+            <span class="aisle-bar" aria-hidden="true"><span style="width: {{ s.share }}%"></span></span>
+          </li>
+        {% endfor %}
+      </ul>
+      <p class="aisle-total"><span>Whole week</span><strong>{{ kes(plan.total_cost_kes) }}</strong></p>
+      <p class="price-src-note">Prices are per person, from KNBS's monthly survey where it has them and market estimates otherwise. <a href="{{ url_for('price_sources') }}">See every price and its source</a></p>
+    </section>
+
+  {# ================= Past plans ================= #}
+  {% elif view == "plans" %}
+    <header class="view-head">
+      <div>
+        <h1>Past plans</h1>
+        <p class="view-sub">Open any week to see its meals and shopping list again</p>
+      </div>
+    </header>
+
+    <section class="dash-card" aria-label="Your plans">
+      <ul class="past">
+        {% for p in history %}
+          {% set under = p.total_cost_kes <= p.weekly_budget_kes %}
+          <li>
+            <a href="{{ url_for('view_plan', plan_id=p.id) }}">
+              <span class="past-title">{{ p.title }}{% if p.id == plan.id %} <small class="past-now">this week</small>{% endif %}</span>
+              <span class="past-meta">Made {{ p.created_at }} · {{ "{:,}".format(p.avg_calories) }} kcal a day</span>
+              <span class="past-cost {{ 'text-ok' if under else 'text-over' }}">{{ kes(p.total_cost_kes) }}<small>{{ 'under' if under else 'over' }} budget</small></span>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}New meal plan{% endblock %}
+{% block body_class %}page-dash page-form{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Make a new 7-day plan</h1>
+    <p class="muted">Check the details below, then let NutriAI plan your week.</p>
+  </div>
+</div>
+
+<div class="grid-main-aside">
+  <form method="post" class="card form" data-generate-form>
+    <h2>This week's plan</h2>
+
+    <div class="field">
+      <label for="weekly_budget_kes">Budget for this week</label>
+      <div class="input-unit input-unit-pre"><span>KES</span><input id="weekly_budget_kes" name="weekly_budget_kes" type="number" min="300" step="50" required value="{{ form.get('weekly_budget_kes', profile.weekly_budget_kes) }}"></div>
+      <p class="hint">Starts at the budget in your profile. Change it here for this week only.</p>
+    </div>
+
+    <div class="field">
+      <label for="start_date">Week starts on</label>
+      <input id="start_date" name="start_date" type="date" required value="{{ form.get('start_date', '') }}">
+    </div>
+
+    {#- 1 to 5 as quick choices, then "Other" for bigger households. Picking "Other" shows a
+        box for the exact number (CSS :has, so it works without JS; main.js also moves focus
+        into the box and selects "Other" if someone types in it first). -#}
+    {% set size = form.get("household_size", "1") %}
+    <div class="field people-field">
+      <span class="label" id="people-label">How many people is this for?</span>
+      <div class="segmented" role="radiogroup" aria-labelledby="people-label">
+        {% for n in ["1", "2", "3", "4", "5", "other"] %}
+          <label><input type="radio" name="household_size" value="{{ n }}" {% if n == size %}checked{% endif %} {% if n == "other" %}data-people-other{% endif %}><span>{{ "Other" if n == "other" else n }}</span></label>
+        {% endfor %}
+      </div>
+      <div class="people-other">
+        <label for="household_other">Number of people</label>
+        <input id="household_other" name="household_other" type="number" inputmode="numeric" min="6" max="30" step="1"
+               placeholder="e.g. 7" value="{{ form.get('household_other', '') }}" data-people-number>
+        <p class="hint">For 6 to 30 people. Portions and the shopping list are sized for everyone.</p>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="notes">Anything else? <span class="muted">(optional)</span></label>
+      <textarea id="notes" name="notes" rows="3" maxlength="300" placeholder="e.g. No cooking on Wednesday, I have beans at home already">{{ form.get('notes', '') }}</textarea>
+    </div>
+
+    <button class="btn btn-lg btn-block" type="submit" data-generate-btn>
+      <span class="btn-label">Make my plan</span>
+      <span class="spinner" aria-hidden="true"></span>
+    </button>
+    <p class="hint center" data-generate-status aria-live="polite">This usually takes 10 to 20 seconds and needs an internet connection.</p>
+  </form>
+
+  <aside class="card">
+    <h2>We'll plan for</h2>
+    <dl class="summary">
+      {%- set chosen = form.get("household_other", "") if form.get("household_size") == "other" else form.get("household_size", "1") %}
+      <div><dt>People</dt><dd data-people-out>{{ chosen if chosen else "?" }} {{ "person" if chosen == "1" else "people" }}</dd></div>
+      <div><dt>Daily energy</dt><dd>{{ "{:,}".format(targets.calories) }} kcal</dd></div>
+      <div><dt>Macros</dt><dd>{{ targets.carbs_g }}g C · {{ targets.protein_g }}g P · {{ targets.fat_g }}g F</dd></div>
+      <div><dt>Never include</dt><dd>{{ profile.allergies | join(", ") if profile.allergies else "No allergies set" }}</dd></div>
+      <div><dt>Diet</dt><dd>{{ profile.restrictions | join(", ") if profile.restrictions else "No restrictions" }}</dd></div>
+    </dl>
+    <h3 class="subhead">Favourite foods</h3>
+    <ul class="tag-list">
+      {% for s in profile.preferred_staples %}<li>{{ s }}</li>{% endfor %}
+    </ul>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('profile') }}">Change profile</a>
+  </aside>
+</div>
+{% endblock %}

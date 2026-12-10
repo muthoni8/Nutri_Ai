@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}My plans{% endblock %}
+{% block body_class %}page-dash{% endblock %}
+
+{% block content %}
+<div class="dash-view">
+  <header class="view-head">
+    <div>
+      <h1>My plans</h1>
+      <p class="view-sub">Every plan you've made is saved here. Open one to see its meals and shopping list again.</p>
+    </div>
+    <a class="btn btn-sm" href="{{ url_for('generate_plan') }}">Make a new plan</a>
+  </header>
+
+  {% if history %}
+    <section class="dash-card" aria-label="Your plans">
+      <ul class="past">
+        {% for p in history %}
+          {% set under = p.total_cost_kes <= p.weekly_budget_kes %}
+          <li>
+            <a href="{{ url_for('view_plan', plan_id=p.id) }}">
+              <span class="past-title">{{ p.title }}{% if loop.first %} <small class="past-now">latest</small>{% endif %}</span>
+              <span class="past-meta">Made {{ p.created_at }} · {{ "{:,}".format(p.avg_calories) }} kcal a day · budget KES {{ "{:,}".format(p.weekly_budget_kes) }}</span>
+              <span class="past-cost {{ 'text-ok' if under else 'text-over' }}">KES {{ "{:,}".format(p.total_cost_kes) }}<small>{{ 'under' if under else 'over' }} budget</small></span>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% else %}
+    <section class="dash-card empty">
+      <h2>No plans yet</h2>
+      <p class="muted">Make your first 7-day plan. It takes less than a minute.</p>
+      <a class="btn" href="{{ url_for('generate_plan') }}">Make a plan</a>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

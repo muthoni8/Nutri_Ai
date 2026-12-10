@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}{{ plan.title }}{% endblock %}
+{% block body_class %}page-dash page-plan{% endblock %}
+
+{% macro kes(n) %}KES {{ "{:,}".format(n) }}{% endmacro %}
+
+{% block content %}
+{% set is_current = plan.id == latest_plan_id %}
+{% set used = (plan.total_cost_kes / plan.weekly_budget_kes * 100) | round | int %}
+
+<div class="dash-view plan-view">
+  <header class="view-head">
+    <div>
+      <p class="plan-crumb no-print"><a href="{{ url_for('plan_history') }}">My plans</a> /</p>
+      <h1>{{ plan.title }}</h1>
+      <p class="view-sub">
+        Made {{ plan.created_at }}{% if plan.excluded_allergens %} · leaves out {{ plan.excluded_allergens | join(", ") }}{% endif %}
+      </p>
+    </div>
+    <div class="dash-card-tools no-print">
+      {% if is_current %}
+        <form method="post" action="{{ url_for('shuffle_plan', plan_id=plan.id) }}">
+          <button class="btn btn-ghost btn-sm" type="submit" title="Pick new meals for the week">Shuffle</button>
+        </form>
+      {% endif %}
+      <button class="btn btn-ghost btn-sm" type="button" data-print>Print</button>
+      <a class="btn btn-sm" href="{{ url_for('generate_plan') }}">New plan</a>
+    </div>
+  </header>
+
+  {# ---------- the week in numbers, same receipt style as the dashboard ---------- #}
+  <section class="dash-ledger plan-ledger" aria-label="Plan summary">
+    <div class="ledger-cell">
+      <span class="ledger-label">This week costs</span>
+      <span class="ledger-value">{{ "{:,}".format(plan.total_cost_kes) }}<small> of {{ "{:,}".format(plan.weekly_budget_kes) }} KES</small></span>
+      <span class="ledger-bar {{ 'is-over' if used > 100 }}" aria-hidden="true"><span style="width: {{ [used, 100] | min }}%"></span></span>
+    </div>
+    {% if is_current %}
+      <div class="ledger-cell">
+        <span class="ledger-label">Spent so far</span>
+        <span class="ledger-value">{{ "{:,}".format(spent) }}<small> KES</small></span>
+        <span class="ledger-sub">{{ eaten | length }} meal{{ '' if eaten | length == 1 else 's' }} eaten</span>
+      </div>
+    {% endif %}
+    <div class="ledger-cell">
+      <span class="ledger-label">Average per day</span>
+      <span class="ledger-value">{{ "{:,}".format(plan.avg_calories) }}<small> kcal</small></span>
+      <span class="ledger-sub">Four meals a day, seven days</span>
+    </div>
+  </section>
+
+  {# ---------- days, plus the shopping list as the last tab ----------
+     Panel ids stay panel-1..7 and panel-shop: the dashboard links straight to them. #}
+  <div class="tabs" data-tabs>
+    <div class="week-strip plan-strip no-print" role="tablist" aria-label="Days of the week and shopping list">
+      {% for d in plan.days %}
+        <button role="tab" id="tab-{{ loop.index }}" aria-controls="panel-{{ loop.index }}"
+                aria-selected="{{ 'true' if loop.first else 'false' }}" {% if not loop.first %}tabindex="-1"{% endif %}>
+          <span class="ws-day" aria-hidden="true">{{ d.day[:3] }}</span>
+          <span class="ws-sub" aria-hidden="true">{{ d.totals.cost_kes }}</span>
+          <span class="visually-hidden">{{ d.day }}</span>
+        </button>
+      {% endfor %}
+      <button role="tab" id="tab-shop" aria-controls="panel-shop" aria-selected="false" tabindex="-1" class="ws-shop">
+        <span class="ws-day"><span class="ws-long">Shopping list</span><span class="ws-short" aria-hidden="true">List</span></span>
+        <span class="ws-sub" aria-hidden="true">{{ "{:,}".format(plan.total_cost_kes) }}</span>
+      </button>
+    </div>
+
+    {% for d in plan.days %}
+      {% set di = loop.index0 %}
+      <section role="tabpanel" id="panel-{{ loop.index }}" aria-labelledby="tab-{{ loop.index }}" class="tab-panel" {% if not loop.first %}hidden{% endif %}>
+        <p class="day-line">
+          <strong>{{ d.day }}</strong>
+          <span>{{ "{:,}".format(d.totals.calories) }} kcal</span>
+          <span>{{ kes(d.totals.cost_kes) }}</span>
+        </p>
+        <p class="day-macros">Protein {{ d.totals.protein_g }}g · Carbs {{ d.totals.carbs_g }}g · Fat {{ d.totals.fat_g }}g</p>
+
+        {#- One section per meal, stacked: a heading (Breakfast, Lunch...) and then its card,
+            so scrolling down the day takes you through the meals one at a time. -#}
+        <div class="plan-meals">
+          {% for m in d.meals %}
+            {% set is_eaten = (di ~ ":" ~ m.type) in eaten %}
+            <section class="meal-block meal-{{ m.type | lower }} {{ 'is-eaten' if is_eaten }}" aria-labelledby="meal-{{ di }}-{{ loop.index }}">
+              <h3 class="meal-block-title" id="meal-{{ di }}-{{ loop.index }}">
+                <span class="meal-block-mark" aria-hidden="true"></span>{{ m.type }}
+                <span class="meal-block-meta">{{ m.calories }} kcal · {{ kes(m.cost_kes) }}</span>
+              </h3>
+              <article class="plan-meal">
+                <div class="plan-meal-main">
+                  <p class="plan-meal-name">{{ m.name }}</p>
+                  <ul class="ing-list" aria-label="What's in it">
+                    {% for ing in m.ingredients %}
+                      {% set food, amount = ing | split_amount %}
+                      <li><span>{{ food }}</span>{% if amount %}<span class="ing-amt">{{ amount }}</span>{% endif %}</li>
+                    {% endfor %}
+                  </ul>
+                </div>
+                <div class="plan-meal-side">
+                  <dl class="plan-meal-nums">
+                    <div><dt>Protein</dt><dd>{{ m.protein_g }}g</dd></div>
+                    <div><dt>Carbs</dt><dd>{{ m.carbs_g }}g</dd></div>
+                    <div><dt>Fat</dt><dd>{{ m.fat_g }}g</dd></div>
+                  </dl>
+                  {% if is_current %}
+                    {% with back = "plan" %}{% include "partials/eat_button.html" %}{% endwith %}
+                  {% endif %}
+                </div>
+              </article>
+            </section>
+          {% endfor %}
+        </div>
+      </section>
+    {% endfor %}
+
+    <section role="tabpanel" id="panel-shop" aria-labelledby="tab-shop" class="tab-panel" hidden data-shopping-list="plan-{{ plan.id }}">
+      <div class="dash-card shop-card">
+        <div class="dash-card-head">
+          <div>
+            <h2>Shopping list</h2>
+            <p class="dash-card-sub">Tick things off as you buy them. Prices are KNBS averages where available; <span class="shop-est">est.</span> marks market estimates.</p>
+          </div>
+          <button type="button" class="link-btn no-print" data-clear-checks>Clear ticks</button>
+        </div>
+        {% for category, items in plan.shopping_list | groupby("category") %}
+          <h3 class="shop-group">{{ category }}</h3>
+          <ul class="shop-list">
+            {% for it in items %}
+              <li>
+                <label>
+                  <input type="checkbox" value="{{ it.item }}">
+                  <span class="shop-item">{{ it.item }}{% if it.kind in ("estimate", "placeholder") %}<span class="shop-est">est.</span>{% endif %}</span>
+                  <span class="shop-qty">{{ it.quantity }}</span>
+                  <span class="shop-cost">{{ kes(it.est_cost_kes) }}</span>
+                </label>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endfor %}
+        <p class="aisle-total"><span>Estimated total</span><strong>{{ kes(plan.total_cost_kes) }}</strong></p>
+        <p class="price-src-note no-print"><a href="{{ url_for('price_sources') }}">Where these prices come from</a></p>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

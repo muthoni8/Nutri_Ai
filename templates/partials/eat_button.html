@@ -1,0 +1,16 @@
+{# "I ate this" / "Undo" for one meal. Needs `plan`/`latest_plan`, `di` (day index), `m` (meal), `is_eaten` and `back`.
+   Optional: `view`, the dashboard section to come back to. #}
+{% set p = plan or latest_plan %}
+<form method="post" action="{{ url_for('toggle_eaten', plan_id=p.id) }}" class="eat-form no-print">
+  <input type="hidden" name="day" value="{{ di }}">
+  <input type="hidden" name="meal" value="{{ m.type }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  {%- if view is defined %}
+  <input type="hidden" name="view" value="{{ view }}">{% endif %}
+  {% if is_eaten %}
+    <span class="eaten-tag">✓ Eaten</span>
+    <button class="btn-link" type="submit" aria-label="Undo: I did not eat {{ m.name }}">Undo</button>
+  {% else %}
+    <button class="btn btn-ghost btn-sm" type="submit" aria-label="I ate {{ m.name }}, take KES {{ m.cost_kes }} off my budget">I ate this</button>
+  {% endif %}
+</form>

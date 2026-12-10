@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Health profile{% endblock %}
+{% block body_class %}page-dash page-form{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Health profile</h1>
+    <p class="muted">We use this to work out your daily energy needs and to keep your meals safe and affordable.</p>
+  </div>
+</div>
+
+<form method="post" class="form profile-form" novalidate data-validate data-bmr-form>
+  <div class="grid-main-aside">
+    <div class="stack">
+
+      <fieldset class="card">
+        <legend>About you</legend>
+        <div class="field-row">
+          <div class="field">
+            <label for="age">Age</label>
+            <input id="age" name="age" type="number" inputmode="numeric" min="13" max="100" required value="{{ profile.age }}">
+          </div>
+          <div class="field">
+            <span class="label" id="sex-label">Sex</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="sex-label">
+              {% for value, label in [("female", "Female"), ("male", "Male")] %}
+                <label><input type="radio" name="sex" value="{{ value }}" {% if profile.sex == value %}checked{% endif %} required><span>{{ label }}</span></label>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="weight_kg">Weight</label>
+            <div class="input-unit"><input id="weight_kg" name="weight_kg" type="number" inputmode="decimal" step="0.1" min="25" max="300" required value="{{ profile.weight_kg }}"><span>kg</span></div>
+          </div>
+          <div class="field">
+            <label for="height_cm">Height</label>
+            <div class="input-unit"><input id="height_cm" name="height_cm" type="number" inputmode="numeric" min="100" max="250" required value="{{ profile.height_cm }}"><span>cm</span></div>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>How active are you?</legend>
+        <div class="choice-list">
+          {% for value, label, desc in activity_levels %}
+            <label class="choice">
+              <input type="radio" name="activity_level" value="{{ value }}" {% if profile.activity_level == value %}checked{% endif %} required>
+              <span><strong>{{ label }}</strong><span class="muted small">{{ desc }}</span></span>
+            </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Allergies</legend>
+        <p class="hint">Anything ticked here is never used in your meals.</p>
+        <div class="chips" data-chip-group="allergies">
+          {% for a in common_allergens %}
+            <label class="chip"><input type="checkbox" name="allergies" value="{{ a }}" {% if a in profile.allergies %}checked{% endif %}><span>{{ a }}</span></label>
+          {% endfor %}
+          {% for a in profile.allergies if a not in common_allergens %}
+            <label class="chip"><input type="checkbox" name="allergies" value="{{ a }}" checked><span>{{ a }}</span></label>
+          {% endfor %}
+        </div>
+        <div class="add-chip">
+          <label for="custom-allergy" class="visually-hidden">Add another allergy</label>
+          <input id="custom-allergy" type="text" placeholder="Another allergy, e.g. cassava" data-chip-input="allergies">
+          <button type="button" class="btn btn-ghost btn-sm" data-chip-add="allergies">Add</button>
+        </div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Diet preferences</legend>
+        <div class="chips">
+          {% for r in dietary_restrictions %}
+            <label class="chip"><input type="checkbox" name="restrictions" value="{{ r }}" {% if r in profile.restrictions %}checked{% endif %}><span>{{ r }}</span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Budget and foods you like</legend>
+        <div class="field">
+          <label for="weekly_budget_kes">Weekly food budget</label>
+          <div class="input-unit input-unit-pre"><span>KES</span><input id="weekly_budget_kes" name="weekly_budget_kes" type="number" inputmode="numeric" min="300" step="50" required value="{{ profile.weekly_budget_kes }}"></div>
+          <p class="hint">That's about <strong data-daily-budget>KES {{ ((profile.weekly_budget_kes | float) / 7) | round | int }}</strong> a day for one person.</p>
+        </div>
+        <span class="label">Foods you'd like to see often</span>
+        <div class="chips">
+          {% for s in kenyan_staples %}
+            <label class="chip"><input type="checkbox" name="preferred_staples" value="{{ s }}" {% if s in profile.preferred_staples %}checked{% endif %}><span>{{ s }}</span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+    </div>
+
+    <aside class="sticky-aside">
+      <div class="card summary-card" aria-live="polite">
+        <h2>Your daily needs</h2>
+        <dl class="summary">
+          <div><dt>BMR</dt><dd><span data-out="bmr">-</span> kcal</dd></div>
+          <div><dt>Daily target</dt><dd class="big"><span data-out="calories">-</span> kcal</dd></div>
+          <div><dt>Carbs</dt><dd><span data-out="carbs">-</span> g</dd></div>
+          <div><dt>Protein</dt><dd><span data-out="protein">-</span> g</dd></div>
+          <div><dt>Fat</dt><dd><span data-out="fat">-</span> g</dd></div>
+        </dl>
+        <p class="hint">Worked out with the Mifflin-St Jeor equation. It updates as you type.</p>
+        <button class="btn btn-block" type="submit">Save profile</button>
+      </div>
+    </aside>
+  </div>
+</form>
+{% endblock %}
