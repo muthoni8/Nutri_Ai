@@ -1,30 +1,45 @@
-"""NutriAI - Flask entry point (frontend scaffold).
+"""NutriAI - Flask entry point.
 
-The routes here render the Jinja2 templates with mock data so the interface can
-be reviewed end to end. Every place where real logic belongs (SQLite, password
-hashing, Gemini API calls) is marked with a TODO.
+Accounts, profiles, plans, meals eaten and food prices are stored in SQLite
+(see db.py). Meals come from the list in meals.py and are kept within each
+plan's budget. The Gemini call is still a TODO in generate_plan.
 """
 import os
 import random
 import re
-from datetime import datetime
+from datetime import date, datetime
 from functools import wraps
+from urllib.parse import urlsplit
 
-from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash
 
-import mock_data
+import db
+import meals
 import prices
 from nutrition import daily_targets
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("NUTRIAI_SECRET_KEY", "dev-only-change-me")
+db.init_app(app)
 
 
 # --------------------------------------------------------------------------- helpers
+@app.before_request
+def load_request_state():
+    if request.endpoint == "static":
+        return
+    prices.use_foods(db.load_foods())  # so a price changed in the database shows up straight away
+    user = db.user_by_id(session["user_id"]) if "user_id" in session else None
+    g.user = dict(user) if user else None
+    if user is None:
+        session.pop("user_id", None)  # the account is gone; log them out
+
+
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if "user" not in session:
+        if g.user is None:
             flash("Please log in to continue.", "info")
             return redirect(url_for("login", next=request.path))
         return view(*args, **kwargs)
@@ -32,19 +47,65 @@ def login_required(view):
     return wrapped
 
 
+def safe_next(target):
+    """Only follow ?next= to a page on this site."""
+    if target and target.startswith("/") and not target.startswith("//") and not urlsplit(target).netloc:
+        return target
+    return None
+
+
 def current_profile():
-    """The logged-in user's profile: what they last saved, else the sample one."""
-    # TODO: load from the profiles / allergies tables once SQLite is in.
-    return session.get("profile") or dict(mock_data.PROFILE)
+    """The logged-in user's saved profile, or None if they haven't filled it in yet."""
+    return db.get_profile(g.user["id"])
 
 
-def current_plan():
-    """The latest plan, with the meals the user last shuffled to (if they did)."""
-    seed = session.get("plan_seed")
-    if seed is None:
-        return mock_data.PLAN
-    keep = {(int(k.split(":")[0]), k.split(":")[1]): v["name"] for k, v in session.get("eaten", {}).items()}
-    return mock_data.shuffled_plan(seed, current_profile()["allergies"], keep)
+BLANK_PROFILE = {"age": "", "sex": "", "weight_kg": "", "height_cm": "", "activity_level": "",
+                 "allergies": [], "restrictions": [], "weekly_budget_kes": "", "preferred_staples": []}
+
+
+def people_label(n):
+    return "1 person" if n == 1 else f"{n} people"
+
+
+def _short_date(d):
+    return f"{d.day} {d:%b %Y}"
+
+
+def build_plan_view(row):
+    """A stored plan (from db.get_plan) priced at today's prices, in the shape the templates use."""
+    start = date.fromisoformat(row["start_date"])
+    days, shop, total = meals.assemble(row["slots"], row["people"], start)
+    budget = row["weekly_budget_kes"]
+    fits = total <= budget
+    days_with_meals = [d for d in days if d["meals"]] or days
+    return {
+        "id": row["id"],
+        "title": f"Week of {_short_date(start)}",
+        "created_at": _short_date(datetime.fromisoformat(row["created_at"])),
+        "start_date": start,
+        "people": row["people"],
+        "notes": row["notes"],
+        "weekly_budget_kes": budget,
+        "total_cost_kes": total,
+        "fits_budget": fits,
+        # When over budget: could cheaper meals fix it, or is even the cheapest week too dear?
+        "cheapest_kes": None if fits else meals.cheapest_week_cost(row["excluded_allergens"], row["people"]),
+        "avg_calories": round(sum(d["totals"]["calories"] for d in days_with_meals) / len(days_with_meals)),
+        "excluded_allergens": row["excluded_allergens"],
+        "days": days,
+        "shopping_list": shop,
+    }
+
+
+def latest_plan_id():
+    ids = db.plan_ids(g.user["id"])
+    return ids[0] if ids else None
+
+
+def load_plan(plan_id):
+    """One of the user's plans, ready to show, or None."""
+    row = db.get_plan(g.user["id"], plan_id)
+    return build_plan_view(row) if row else None
 
 
 def meal_key(day_idx, meal_type):
@@ -56,24 +117,33 @@ def eaten_in(plan):
 
     Returns (set of "day:type" keys, KES spent). Only counts a confirmation if that
     slot still holds the same meal, so nothing stale is charged.
-    TODO: store these as rows in SQLite (user, plan, day, meal, cost, eaten_at).
     """
-    eaten = session.get("eaten", {})
+    eaten = db.eaten_meals(plan["id"])
     keys, spent = set(), 0
     for di, d in enumerate(plan["days"]):
         for m in d["meals"]:
-            k = meal_key(di, m["type"])
-            if eaten.get(k, {}).get("name") == m["name"]:
-                keys.add(k)
-                spent += eaten[k]["cost"]
+            e = eaten.get((di, m["type"]))
+            if e and e["name"] == m["name"]:
+                keys.add(meal_key(di, m["type"]))
+                spent += e["cost"]
     return keys, spent
 
 
 def plan_history_list():
-    """Saved plans, with the latest one's figures matching any shuffle."""
-    plan = current_plan()
-    return [{**p, "avg_calories": plan["avg_calories"], "total_cost_kes": plan["total_cost_kes"]} if p["id"] == plan["id"] else p
-            for p in mock_data.PLAN_HISTORY]
+    """The user's plans, newest first, with their figures at today's prices."""
+    history = []
+    for pid in db.plan_ids(g.user["id"]):
+        p = load_plan(pid)
+        history.append({k: p[k] for k in ("id", "title", "created_at", "total_cost_kes", "weekly_budget_kes", "avg_calories")})
+    return history
+
+
+def needs_setup():
+    """Where to send someone who can't use a page yet: no profile, or no plan."""
+    if current_profile() is None:
+        flash("Fill in your profile first, so your plans fit your body and your budget.", "info")
+        return redirect(url_for("profile"))
+    return None
 
 
 def parse_profile(form):
@@ -99,7 +169,7 @@ def parse_profile(form):
     if sex not in ("female", "male"):
         errors.append("Choose your sex.")
     activity = form.get("activity_level", "")
-    if activity not in {key for key, _, _ in mock_data.ACTIVITY_LEVELS}:
+    if activity not in {key for key, _, _ in meals.ACTIVITY_LEVELS}:
         errors.append("Choose how active you are.")
 
     def unique(values):
@@ -116,9 +186,9 @@ def parse_profile(form):
         "height_cm": number("height_cm", "Height", 100, 250),
         "activity_level": activity,
         "allergies": unique(form.getlist("allergies")),
-        "restrictions": [r for r in unique(form.getlist("restrictions")) if r in mock_data.DIETARY_RESTRICTIONS],
+        "restrictions": [r for r in unique(form.getlist("restrictions")) if r in meals.DIETARY_RESTRICTIONS],
         "weekly_budget_kes": number("weekly_budget_kes", "Weekly budget", 300, 1_000_000),
-        "preferred_staples": [s for s in unique(form.getlist("preferred_staples")) if s in mock_data.KENYAN_STAPLES],
+        "preferred_staples": [s for s in unique(form.getlist("preferred_staples")) if s in meals.KENYAN_STAPLES],
     }
     return profile, errors
 
@@ -136,7 +206,7 @@ def split_amount(ingredient):
 
 @app.context_processor
 def inject_globals():
-    return {"current_user": session.get("user")}
+    return {"current_user": g.get("user")}
 
 
 # --------------------------------------------------------------------------- public pages
@@ -153,10 +223,15 @@ def login():
         if not email or not password:
             flash("Enter your email and password.", "error")
             return render_template("auth/login.html", email=email), 400
-        # TODO: look the user up in SQLite and check the hash (werkzeug.security).
-        session["user"] = {"name": mock_data.USER["name"], "email": email}
+        user = db.user_by_email(email)
+        if user is None or not check_password_hash(user["password_hash"], password):
+            # The same message either way, so the form doesn't reveal who has an account.
+            flash("That email and password don't match an account.", "error")
+            return render_template("auth/login.html", email=email), 400
+        session.clear()  # a fresh session on log in
+        session["user_id"] = user["id"]
         flash("Welcome back!", "success")
-        return redirect(request.args.get("next") or url_for("dashboard"))
+        return redirect(safe_next(request.args.get("next")) or url_for("dashboard"))
     return render_template("auth/login.html")
 
 
@@ -170,6 +245,8 @@ def register():
         errors = []
         if not name or not email:
             errors.append("Name and email are required.")
+        elif "@" not in email or "." not in email.split("@")[-1]:
+            errors.append("Enter a valid email address, like wanjiku@example.com.")
         if len(password) < 8:
             errors.append("Password must be at least 8 characters.")
         if password != confirm:
@@ -178,8 +255,12 @@ def register():
             for e in errors:
                 flash(e, "error")
             return render_template("auth/register.html", name=name, email=email), 400
-        # TODO: insert into users table with generate_password_hash(password).
-        session["user"] = {"name": name, "email": email}
+        user_id = db.create_user(name[:80], email, password)
+        if user_id is None:
+            flash("There's already an account with that email. Log in instead.", "error")
+            return render_template("auth/register.html", name=name, email=email), 400
+        session.clear()
+        session["user_id"] = user_id
         flash("Account created. Set up your health profile to get started.", "success")
         return redirect(url_for("profile"))
     return render_template("auth/register.html")
@@ -211,8 +292,15 @@ def dashboard_url(view, anchor=""):
 @login_required
 def dashboard():
     view = dash_view(request.args.get("view"))
-    profile = current_profile()
-    plan = current_plan()
+    if (setup := needs_setup()) is not None:
+        return setup
+    pid = latest_plan_id()
+    if pid is None:
+        flash("Make your first plan and your dashboard will fill in.", "info")
+        return redirect(url_for("generate_plan"))
+    plan = load_plan(pid)
+    # Budget figures follow this week's plan (it has its own budget from New plan).
+    profile = {**current_profile(), "weekly_budget_kes": plan["weekly_budget_kes"]}
     targets = daily_targets(profile)
     now = datetime.now()
 
@@ -251,14 +339,16 @@ def dashboard():
     for s in spend:
         s["share"] = pct(s["kes"], plan["total_cost_kes"])  # share of the week's spend
 
-    budget = profile["weekly_budget_kes"]  # the budget they have now, so profile edits show up
+    budget = plan["weekly_budget_kes"]
     eaten, spent = eaten_in(plan)
     meal_count = sum(len(d["meals"]) for d in plan["days"])
-    activity = next((label for key, label, _ in mock_data.ACTIVITY_LEVELS if key == profile["activity_level"]), "")
+    activity = next((label for key, label, _ in meals.ACTIVITY_LEVELS if key == profile["activity_level"]), "")
     greeting = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening"
 
     # "Up next": the meal for this time of day, or failing that the first one today not yet eaten
-    today_idx = now.weekday()  # Monday = 0, the same order as the plan's days
+    today_idx = (now.date() - plan["start_date"]).days  # 0 on the plan's first day
+    if not 0 <= today_idx < 7:
+        today_idx = 7  # today isn't in this plan's week
     next_meal = None
     today_eaten = 0
     if today_idx < len(plan["days"]):
@@ -299,13 +389,19 @@ def dashboard():
 @app.route("/profile", methods=["GET", "POST"])
 @login_required
 def profile():
-    shown = current_profile()
+    shown = current_profile() or BLANK_PROFILE
     if request.method == "POST":
         submitted, errors = parse_profile(request.form)
         if not errors:
-            # TODO: save to the profiles / allergies tables instead of the session.
-            session["profile"] = submitted
+            db.save_profile(g.user["id"], submitted)
             flash("Profile saved.", "success")
+            cheapest = meals.cheapest_week_cost(submitted["allergies"], 1)
+            if submitted["weekly_budget_kes"] < cheapest:
+                flash(f"Heads up: the cheapest week we can plan for one person costs KES {cheapest:,} at today's prices, "
+                      f"more than your KES {submitted['weekly_budget_kes']:,} budget. "
+                      f"You'll need a bigger budget on New plan.", "error")
+            if latest_plan_id() is None:
+                return redirect(url_for("generate_plan"))
             return redirect(url_for("dashboard"))
         for e in errors:
             flash(e, "error")
@@ -314,11 +410,38 @@ def profile():
     return render_template(
         "profile.html",
         profile=shown,
-        activity_levels=mock_data.ACTIVITY_LEVELS,
-        common_allergens=mock_data.COMMON_ALLERGENS,
-        dietary_restrictions=mock_data.DIETARY_RESTRICTIONS,
-        kenyan_staples=mock_data.KENYAN_STAPLES,
+        activity_levels=meals.ACTIVITY_LEVELS,
+        common_allergens=meals.COMMON_ALLERGENS,
+        dietary_restrictions=meals.DIETARY_RESTRICTIONS,
+        kenyan_staples=meals.KENYAN_STAPLES,
     ), (400 if request.method == "POST" else 200)
+
+
+def people_label(n):
+    return "1 person" if n == 1 else f"{n} people"
+
+
+def parse_budget(form):
+    """The week's budget from New plan. Returns (KES, error message or None)."""
+    raw = form.get("weekly_budget_kes", "").strip().replace(",", "")
+    try:
+        budget = int(float(raw))
+    except ValueError:
+        return None, "The budget must be a number, like 2100."
+    if not 300 <= budget <= 1_000_000:
+        return None, "The budget must be between KES 300 and KES 1,000,000."
+    return budget, None
+
+
+def parse_start_date(form):
+    """The plan's first day, from New plan. Returns (date, error message or None)."""
+    try:
+        start = date.fromisoformat(form.get("start_date", "").strip())
+    except ValueError:
+        return None, "Pick the day your week starts."
+    if not -7 <= (start - date.today()).days <= 60:
+        return None, "Pick a start day from last week up to two months ahead."
+    return start, None
 
 
 def parse_household(form):
@@ -344,45 +467,75 @@ def parse_household(form):
 @app.route("/plans/new", methods=["GET", "POST"])
 @login_required
 def generate_plan():
+    if (setup := needs_setup()) is not None:
+        return setup
     profile = current_profile()
     if request.method == "POST":
         household, error = parse_household(request.form)
+        budget, budget_error = parse_budget(request.form)
+        start, date_error = parse_start_date(request.form)
+        error = error or budget_error or date_error
+        if not error:
+            # Refuse up front rather than make a plan that goes over the budget.
+            cheapest = meals.cheapest_week_cost(profile["allergies"], household)
+            if budget < cheapest:
+                error = (f"KES {budget:,} isn't enough for 7 days of meals for {people_label(household)} at today's "
+                         f"prices. The cheapest week we can plan costs KES {cheapest:,}. "
+                         f"Raise the budget or plan for fewer people.")
         if error:
             flash(error, "error")
             return render_template(
                 "plans/generate.html", profile=profile, targets=daily_targets(profile), form=request.form
             ), 400
         # TODO: build the prompt (for `household` people), call Gemini with a JSON response
-        # schema, validate allergens + budget, save the plan, then redirect to it.
-        people = "1 person" if household == 1 else f"{household} people"
-        flash(f"Your 7-day plan for {people} is ready (sample data).", "success")
-        return redirect(url_for("view_plan", plan_id=mock_data.PLAN["id"]))
+        # schema, check allergens and run the same budget fit before saving.
+        slots, _ = meals.pick_week(random.randrange(1, 2**31), profile["allergies"], None, budget, household)
+        notes = request.form.get("notes", "").strip()[:300]
+        plan_id = db.create_plan(g.user["id"], start.isoformat(), household, budget, profile["allergies"], notes, slots)
+        plan = load_plan(plan_id)
+        flash(f"Your 7-day plan for {people_label(household)} is ready: KES {plan['total_cost_kes']:,} "
+              f"of your KES {budget:,} budget.", "success")
+        return redirect(url_for("view_plan", plan_id=plan_id))
+    today = date.today()
+    next_monday = date.fromordinal(today.toordinal() + (7 - today.weekday()) % 7)  # today if it's Monday
     return render_template(
-        "plans/generate.html", profile=profile, targets=daily_targets(profile), form={}
+        "plans/generate.html", profile=profile, targets=daily_targets(profile),
+        form={"start_date": next_monday.isoformat()}
     )
 
 
 @app.route("/plans/<int:plan_id>")
 @login_required
 def view_plan(plan_id):
-    plan = mock_data.get_plan(plan_id)
+    plan = load_plan(plan_id)
     if plan is None:
-        return render_template("errors/404.html"), 404
-    if plan_id == mock_data.PLAN["id"]:
-        plan = current_plan()
-    eaten, spent = eaten_in(plan) if plan_id == mock_data.PLAN["id"] else (set(), 0)
-    return render_template("plans/view.html", plan=plan, latest_plan_id=mock_data.PLAN["id"],
-                           eaten=eaten, spent=spent)
+        abort(404)
+    latest = latest_plan_id()
+    eaten, spent = eaten_in(plan) if plan_id == latest else (set(), 0)
+    return render_template("plans/view.html", plan=plan, latest_plan_id=latest, eaten=eaten, spent=spent)
+
+
+def _latest_or_404(plan_id):
+    """Only the user's latest plan can be shuffled or have meals ticked off."""
+    if plan_id != latest_plan_id():
+        abort(404)
+    return db.get_plan(g.user["id"], plan_id)
 
 
 @app.route("/plans/<int:plan_id>/shuffle", methods=["POST"])
 @login_required
 def shuffle_plan(plan_id):
-    if plan_id != mock_data.PLAN["id"]:
-        return render_template("errors/404.html"), 404
-    # A new random seed picks a new set of meals; keeping only the seed keeps the cookie small.
-    session["plan_seed"] = random.randrange(1, 2**31)
-    flash("Meals reshuffled. Meals you have already eaten stay as they are, and your allergies are still left out.", "success")
+    row = _latest_or_404(plan_id)
+    profile = current_profile() or {"allergies": row["excluded_allergens"]}
+    keep = {k: v["name"] for k, v in db.eaten_meals(plan_id).items() if row["slots"].get(k) == v["name"]}
+    slots, fits = meals.pick_week(random.randrange(1, 2**31), profile["allergies"], keep,
+                                  row["weekly_budget_kes"], row["people"])
+    db.replace_meals(plan_id, slots, profile["allergies"])
+    if fits:
+        flash("Meals reshuffled. Meals you have already eaten stay as they are, your allergies are still "
+              "left out, and the week is still within budget.", "success")
+    else:
+        flash("Meals reshuffled to the cheapest we have, but the week still costs more than its budget.", "error")
     if request.form.get("back") == "dashboard":
         return redirect(dashboard_url(request.form.get("view")))
     return redirect(url_for("view_plan", plan_id=plan_id))
@@ -392,27 +545,24 @@ def shuffle_plan(plan_id):
 @login_required
 def toggle_eaten(plan_id):
     """Confirm (or undo) that a meal was eaten, which moves its cost into money spent."""
-    if plan_id != mock_data.PLAN["id"]:
-        return render_template("errors/404.html"), 404
-    plan = current_plan()
+    _latest_or_404(plan_id)
+    plan = load_plan(plan_id)
     try:
         day_idx = int(request.form.get("day", ""))
         day = plan["days"][day_idx]
     except (ValueError, IndexError):
-        return render_template("errors/404.html"), 404
+        abort(404)
     meal = next((m for m in day["meals"] if m["type"] == request.form.get("meal")), None)
     if meal is None:
-        return render_template("errors/404.html"), 404
+        abort(404)
 
-    eaten = dict(session.get("eaten", {}))
-    k = meal_key(day_idx, meal["type"])
-    if eaten.get(k, {}).get("name") == meal["name"]:
-        eaten.pop(k)
-        flash(f"Undone: {meal['name']} is no longer counted. KES {meal['cost_kes']} is back in your budget.", "info")
+    done = db.eaten_meals(plan_id).get((day_idx, meal["type"]))
+    if done and done["name"] == meal["name"]:
+        db.unset_eaten(plan_id, day_idx, meal["type"])
+        flash(f"Undone: {meal['name']} is no longer counted. KES {done['cost']} is back in your budget.", "info")
     else:
-        eaten[k] = {"name": meal["name"], "cost": meal["cost_kes"]}
+        db.set_eaten(plan_id, day_idx, meal["type"], meal["name"], meal["cost_kes"])
         flash(f"Enjoy! KES {meal['cost_kes']} for {meal['name']} taken off your budget.", "success")
-    session["eaten"] = eaten
 
     if request.form.get("back") == "dashboard":
         view = dash_view(request.form.get("view"))

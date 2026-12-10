@@ -891,3 +891,5 @@ a.ledger-sub:hover { text-decoration: underline; }
   .price-src { grid-column: auto; }
 }
 .shop-est { margin-left: .35rem; color: var(--ink-3); font-size: .75rem; font-weight: 500; }
+.plan-alert { margin: 0 0 1rem; padding: .8rem 1rem; border: 1px solid #f1c7c0; border-left: 4px solid var(--red-600); border-radius: 10px; background: #fdf3f1; font-size: .92rem; }
+.plan-alert a { color: var(--brand-700); font-weight: 600; }

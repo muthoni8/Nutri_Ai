@@ -17,7 +17,7 @@
     <div class="field">
       <label for="weekly_budget_kes">Budget for this week</label>
       <div class="input-unit input-unit-pre"><span>KES</span><input id="weekly_budget_kes" name="weekly_budget_kes" type="number" min="300" step="50" required value="{{ form.get('weekly_budget_kes', profile.weekly_budget_kes) }}"></div>
-      <p class="hint">Starts at the budget in your profile. Change it here for this week only.</p>
+      <p class="hint">Starts at the budget in your profile. Change it here for this week only. Your plan won't go over it.</p>
     </div>
 
     <div class="field">

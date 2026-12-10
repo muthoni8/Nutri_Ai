@@ -2,7 +2,7 @@
 
 NutriAI helps people plan a week of healthy meals they can actually afford. You tell it about yourself (age, weight, how active you are, any allergies) and how much you can spend in a week, and it builds a 7-day meal plan around Kenyan staples, with a shopping list to match.
 
-Its full name is **NutriAI: A Web Based AI-Powered Personalized Nutrition System for Low Income Demographics**. This repo is the frontend for now. The pages, styling and interactions are done, and the data behind them is still sample data while the backend gets built.
+Its full name is **NutriAI: A Web Based AI-Powered Personalized Nutrition System for Low Income Demographics**. Accounts, profiles, plans and food prices are stored in a SQLite database. The meals still come from a built-in list of 15 Kenyan meals until Gemini is connected.
 
 ## Getting it running
 
@@ -15,7 +15,12 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open http://127.0.0.1:5000 in your browser. Login isn't wired up yet, so any email and password will get you in.
+Open http://127.0.0.1:5000 in your browser. The first time it starts, the app creates its database at `instance/nutriai.db`, with the food prices and a demo account you can log in with straight away:
+
+- Email: `demo@nutriai.test`
+- Password: `demo1234`
+
+Or sign up for your own account. To start again from scratch, stop the app, delete `instance/nutriai.db` and start it again.
 
 ## What's inside
 
@@ -41,9 +46,10 @@ The plan is to use Flask, SQLite and the Google Gemini API, so I kept the fronte
 ### The files
 
 ```
-app.py          the routes (look for the TODOs: that's where SQLite, password hashing and Gemini go)
+app.py          the routes (the Gemini call is the TODO in generate_plan)
 nutrition.py    BMR and daily targets using Mifflin-St Jeor (main.js has the same maths for the live preview)
-mock_data.py    a sample profile and plan, in the same JSON shape Gemini should send back
+db.py           the SQLite tables and every query (users, profiles, plans, plan_meals, eaten_meals, foods)
+meals.py        the meal list, the profile form's options, and the planner that keeps a week within budget
 prices.py       food prices with their sources; meal costs and shopping lists are worked out from these
 templates/      the pages and the shared bits (partials)
 static/css/main.css
@@ -64,7 +70,9 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 **Keeping it light.** Photos are WebP and come in more than one size, so phones download smaller files. The "How it works" photos only load when you scroll to them.
 
-**Prices.** No cost is typed in by hand. `prices.py` holds one price per food (per kg, litre or piece) with its source and date, and each meal's cost is its ingredient amounts times those prices, per person. The shopping list adds up the whole week's ingredients, so it always matches the meals, even after a shuffle. Most staples come from the KNBS monthly consumer price survey (Sep to Nov 2026). Foods KNBS doesn't cover use market-price websites and are marked "est.". A few (millet flour, arrowroots, matoke, managu, bread, green maize and tea leaves) have no published price yet, so they use a typical figure until a source is found. To update prices, edit the figures in `prices.py`; everything else follows.
+**Prices.** No cost is typed in by hand. `prices.py` holds one price per food (per kg, litre or piece) with its source and date, and each meal's cost is its ingredient amounts times those prices, per person. The shopping list adds up the whole week's ingredients, so it always matches the meals, even after a shuffle. Most staples come from Table 3 of the KNBS consumer price report for November 2026; sukuma wiki (September) and cooking oil (October) use the latest month KNBS gave a price for. Foods KNBS doesn't cover use market-price websites and are marked "est.". A few (millet flour, arrowroots, matoke, managu, bread, green maize and tea leaves) have no published price yet, so they use a typical figure until a source is found. To update a price, edit its row in the `foods` table (any SQLite browser works), or edit `prices.py` and run `flask --app app reset-prices`. Meal costs follow straight away.
+
+**Staying within budget.** A plan never costs more than the weekly budget typed on New plan. Costs are for the whole household: each meal's per-person cost times the number of people. After meals are picked, `pick_week` in `meals.py` keeps swapping the meal that saves the most for the next-cheapest one in its slot until the week fits, never touching meals already eaten. New plan refuses a budget below the cheapest possible week and says what that minimum is. Plans are priced at today's prices every time they're shown, so if food prices rise after a plan is made, it's marked as over budget and Shuffle brings it back within it. When Gemini is connected, its meals should go through the same check.
 
 ## Photo and video credits
 
@@ -75,6 +83,5 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 ## What's next
 
-1. Set up the SQLite database (users, profiles, allergies, meal plans, meals, shopping items, and a `foods` table seeded from `prices.py`) and replace the sample data.
-2. Hash passwords with `werkzeug.security` and add CSRF protection (Flask-WTF, for example).
-3. Connect Gemini in `generate_plan`, asking for a response that matches the shape of `mock_data.PLAN`. Before a plan gets saved, throw it out if it contains something the person is allergic to or costs more than their budget.
+1. Add CSRF protection to the forms (Flask-WTF, for example), and set a real `NUTRIAI_SECRET_KEY` before putting it online.
+2. Connect Gemini in `generate_plan`, asking for meals in the same shape as `meals.MEALS`. Before a plan gets saved, throw it out if it contains something the person is allergic to or costs more than their budget.

@@ -86,7 +86,7 @@
         <div class="field">
           <label for="weekly_budget_kes">Weekly food budget</label>
           <div class="input-unit input-unit-pre"><span>KES</span><input id="weekly_budget_kes" name="weekly_budget_kes" type="number" inputmode="numeric" min="300" step="50" required value="{{ profile.weekly_budget_kes }}"></div>
-          <p class="hint">That's about <strong data-daily-budget>KES {{ ((profile.weekly_budget_kes | float) / 7) | round | int }}</strong> a day for one person.</p>
+          <p class="hint">That's about <strong data-daily-budget>KES {{ ((profile.weekly_budget_kes | float) / 7) | round | int }}</strong> a day for everyone you plan for. Plans never go over it.</p>
         </div>
         <span class="label">Foods you'd like to see often</span>
         <div class="chips">

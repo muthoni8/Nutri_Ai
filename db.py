@@ -1,0 +1,298 @@
+"""SQLite storage: users, profiles, plans, the meals in each plan, meals eaten,
+and food prices.
+
+The database file lives in Flask's instance folder (instance/nutriai.db). It is
+created, with the food prices and a demo account, the first time the app starts.
+Commands (run from the project folder):
+    flask --app app init-db        create any missing tables (keeps existing data)
+    flask --app app reset-prices   copy the prices in prices.py into the database
+"""
+import json
+import os
+import sqlite3
+from datetime import date
+
+import click
+from flask import current_app, g
+from flask.cli import with_appcontext
+from werkzeug.security import generate_password_hash
+
+import prices
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL,
+    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS profiles (
+    user_id           INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    age               INTEGER NOT NULL,
+    sex               TEXT NOT NULL CHECK (sex IN ('female', 'male')),
+    weight_kg         REAL NOT NULL,
+    height_cm         INTEGER NOT NULL,
+    activity_level    TEXT NOT NULL,
+    weekly_budget_kes INTEGER NOT NULL CHECK (weekly_budget_kes > 0),
+    allergies         TEXT NOT NULL DEFAULT '[]',   -- JSON lists
+    restrictions      TEXT NOT NULL DEFAULT '[]',
+    preferred_staples TEXT NOT NULL DEFAULT '[]',
+    updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- One price per food. Edit these rows to update prices; meal costs follow.
+CREATE TABLE IF NOT EXISTS foods (
+    key        TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    category   TEXT NOT NULL,
+    kes        REAL NOT NULL CHECK (kes > 0),        -- price of one unit
+    unit       TEXT NOT NULL CHECK (unit IN ('kg', 'l', 'piece')),
+    kind       TEXT NOT NULL CHECK (kind IN ('official', 'derived', 'estimate', 'placeholder')),
+    source     TEXT NOT NULL DEFAULT '',
+    url        TEXT NOT NULL DEFAULT '',
+    as_of      TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    piece_kg   REAL,                                 -- weight of one piece/bunch, if bought by count
+    count_word TEXT NOT NULL DEFAULT '',
+    position   INTEGER NOT NULL DEFAULT 0            -- display order
+);
+
+CREATE TABLE IF NOT EXISTS plans (
+    id                 INTEGER PRIMARY KEY,
+    user_id            INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    start_date         TEXT NOT NULL,                -- ISO date of the Monday-to-Sunday week
+    people             INTEGER NOT NULL CHECK (people BETWEEN 1 AND 30),
+    weekly_budget_kes  INTEGER NOT NULL CHECK (weekly_budget_kes > 0),
+    excluded_allergens TEXT NOT NULL DEFAULT '[]',
+    notes              TEXT NOT NULL DEFAULT '',
+    created_at         TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS plans_by_user ON plans (user_id, id);
+
+-- Which meal is in each slot of a plan. Costs are worked out from foods when shown.
+CREATE TABLE IF NOT EXISTS plan_meals (
+    plan_id   INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    day_idx   INTEGER NOT NULL CHECK (day_idx BETWEEN 0 AND 6),
+    meal_type TEXT NOT NULL,
+    meal_name TEXT NOT NULL,
+    PRIMARY KEY (plan_id, day_idx, meal_type)
+);
+
+-- Meals the user confirmed eating, with what they cost at the time.
+CREATE TABLE IF NOT EXISTS eaten_meals (
+    plan_id   INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    day_idx   INTEGER NOT NULL,
+    meal_type TEXT NOT NULL,
+    meal_name TEXT NOT NULL,
+    cost_kes  INTEGER NOT NULL,
+    eaten_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (plan_id, day_idx, meal_type)
+);
+"""
+
+DEMO_EMAIL = "demo@nutriai.test"
+DEMO_PASSWORD = "demo1234"
+
+
+# --------------------------------------------------------------------------- connection
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect(current_app.config["DATABASE"])
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+    return g.db
+
+
+def close_db(_=None):
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def init_app(app):
+    app.config.setdefault("DATABASE", os.path.join(app.instance_path, "nutriai.db"))
+    os.makedirs(os.path.dirname(app.config["DATABASE"]), exist_ok=True)
+    app.teardown_appcontext(close_db)
+    app.cli.add_command(init_db_command)
+    app.cli.add_command(reset_prices_command)
+    with app.app_context():
+        setup()
+
+
+def setup():
+    """Create missing tables; on a fresh database also add the prices and a demo account."""
+    db = get_db()
+    db.executescript(SCHEMA)
+    if db.execute("SELECT COUNT(*) FROM foods").fetchone()[0] == 0:
+        save_foods(prices.SEED_FOODS)
+    if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+        seed_demo()
+    db.commit()
+
+
+@click.command("init-db")
+@with_appcontext
+def init_db_command():
+    setup()
+    click.echo(f"Database ready: {current_app.config['DATABASE']}")
+
+
+@click.command("reset-prices")
+@with_appcontext
+def reset_prices_command():
+    save_foods(prices.SEED_FOODS)
+    get_db().commit()
+    click.echo(f"Copied {len(prices.SEED_FOODS)} food prices from prices.py into the database.")
+
+
+# --------------------------------------------------------------------------- foods
+def save_foods(foods):
+    get_db().executemany(
+        """INSERT INTO foods (key, name, category, kes, unit, kind, source, url, as_of, note, piece_kg, count_word, position)
+           VALUES (:key, :name, :category, :kes, :unit, :kind, :source, :url, :as_of, :note, :piece_kg, :count_word, :position)
+           ON CONFLICT (key) DO UPDATE SET name = excluded.name, category = excluded.category, kes = excluded.kes,
+               unit = excluded.unit, kind = excluded.kind, source = excluded.source, url = excluded.url,
+               as_of = excluded.as_of, note = excluded.note, piece_kg = excluded.piece_kg,
+               count_word = excluded.count_word, position = excluded.position""",
+        [{**f, "key": k, "position": i} for i, (k, f) in enumerate(foods.items())],
+    )
+
+
+def load_foods():
+    rows = get_db().execute("SELECT * FROM foods ORDER BY position, name").fetchall()
+    return {r["key"]: {k: r[k] for k in r.keys() if k not in ("key", "position")} for r in rows}
+
+
+# --------------------------------------------------------------------------- users and profiles
+def create_user(name, email, password):
+    """Returns the new user's id, or None if the email is already registered."""
+    try:
+        cur = get_db().execute("INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
+                               (name, email, generate_password_hash(password)))
+    except sqlite3.IntegrityError:
+        return None
+    get_db().commit()
+    return cur.lastrowid
+
+
+def user_by_email(email):
+    return get_db().execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+
+
+def user_by_id(user_id):
+    return get_db().execute("SELECT id, name, email FROM users WHERE id = ?", (user_id,)).fetchone()
+
+
+_LISTS = ("allergies", "restrictions", "preferred_staples")
+
+
+def get_profile(user_id):
+    row = get_db().execute("SELECT * FROM profiles WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return None
+    p = {k: row[k] for k in row.keys() if k not in ("user_id", "updated_at")}
+    for k in _LISTS:
+        p[k] = json.loads(p[k])
+    if p["weight_kg"] == int(p["weight_kg"]):
+        p["weight_kg"] = int(p["weight_kg"])  # show 64, not 64.0
+    return p
+
+
+def save_profile(user_id, p):
+    values = {**p, **{k: json.dumps(p[k]) for k in _LISTS}, "user_id": user_id}
+    get_db().execute(
+        """INSERT INTO profiles (user_id, age, sex, weight_kg, height_cm, activity_level, weekly_budget_kes,
+                                 allergies, restrictions, preferred_staples)
+           VALUES (:user_id, :age, :sex, :weight_kg, :height_cm, :activity_level, :weekly_budget_kes,
+                   :allergies, :restrictions, :preferred_staples)
+           ON CONFLICT (user_id) DO UPDATE SET age = excluded.age, sex = excluded.sex,
+               weight_kg = excluded.weight_kg, height_cm = excluded.height_cm,
+               activity_level = excluded.activity_level, weekly_budget_kes = excluded.weekly_budget_kes,
+               allergies = excluded.allergies, restrictions = excluded.restrictions,
+               preferred_staples = excluded.preferred_staples, updated_at = datetime('now')""",
+        values,
+    )
+    get_db().commit()
+
+
+# --------------------------------------------------------------------------- plans
+def create_plan(user_id, start_date, people, budget, allergies, notes, slots):
+    db = get_db()
+    cur = db.execute(
+        """INSERT INTO plans (user_id, start_date, people, weekly_budget_kes, excluded_allergens, notes)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (user_id, start_date, people, budget, json.dumps(list(allergies)), notes))
+    _write_slots(cur.lastrowid, slots)
+    db.commit()
+    return cur.lastrowid
+
+
+def _write_slots(plan_id, slots):
+    get_db().executemany(
+        """INSERT INTO plan_meals (plan_id, day_idx, meal_type, meal_name) VALUES (?, ?, ?, ?)
+           ON CONFLICT (plan_id, day_idx, meal_type) DO UPDATE SET meal_name = excluded.meal_name""",
+        [(plan_id, di, t, name) for (di, t), name in slots.items()])
+
+
+def replace_meals(plan_id, slots, allergies):
+    """Save a reshuffled week (slots not in `slots` are removed)."""
+    db = get_db()
+    db.execute("DELETE FROM plan_meals WHERE plan_id = ?", (plan_id,))
+    _write_slots(plan_id, slots)
+    db.execute("UPDATE plans SET excluded_allergens = ? WHERE id = ?", (json.dumps(list(allergies)), plan_id))
+    db.commit()
+
+
+def get_plan(user_id, plan_id):
+    """A plan of this user's (None if it isn't theirs), with its meal slots."""
+    row = get_db().execute("SELECT * FROM plans WHERE id = ? AND user_id = ?", (plan_id, user_id)).fetchone()
+    if row is None:
+        return None
+    plan = dict(row)
+    plan["excluded_allergens"] = json.loads(plan["excluded_allergens"])
+    plan["slots"] = {(r["day_idx"], r["meal_type"]): r["meal_name"] for r in get_db().execute(
+        "SELECT day_idx, meal_type, meal_name FROM plan_meals WHERE plan_id = ?", (plan_id,))}
+    return plan
+
+
+def plan_ids(user_id):
+    """The user's plan ids, newest first."""
+    return [r[0] for r in get_db().execute("SELECT id FROM plans WHERE user_id = ? ORDER BY id DESC", (user_id,))]
+
+
+# --------------------------------------------------------------------------- meals eaten
+def eaten_meals(plan_id):
+    """{(day index, meal type): {"name", "cost"}} for one plan."""
+    return {(r["day_idx"], r["meal_type"]): {"name": r["meal_name"], "cost": r["cost_kes"]}
+            for r in get_db().execute("SELECT * FROM eaten_meals WHERE plan_id = ?", (plan_id,))}
+
+
+def set_eaten(plan_id, day_idx, meal_type, meal_name, cost_kes):
+    get_db().execute(
+        """INSERT INTO eaten_meals (plan_id, day_idx, meal_type, meal_name, cost_kes) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (plan_id, day_idx, meal_type) DO UPDATE SET meal_name = excluded.meal_name,
+               cost_kes = excluded.cost_kes, eaten_at = datetime('now')""",
+        (plan_id, day_idx, meal_type, meal_name, cost_kes))
+    get_db().commit()
+
+
+def unset_eaten(plan_id, day_idx, meal_type):
+    get_db().execute("DELETE FROM eaten_meals WHERE plan_id = ? AND day_idx = ? AND meal_type = ?",
+                     (plan_id, day_idx, meal_type))
+    get_db().commit()
+
+
+# --------------------------------------------------------------------------- demo account
+def seed_demo():
+    """A ready-made account to look around with: demo@nutriai.test / demo1234."""
+    import meals  # here, so db.py can load without the meal list
+    prices.use_foods(load_foods())
+    user_id = create_user("Wanjiku", DEMO_EMAIL, DEMO_PASSWORD)
+    profile = meals.SAMPLE_PROFILE
+    save_profile(user_id, profile)
+    today = date.today()
+    monday = date.fromordinal(today.toordinal() - today.weekday())
+    slots, _ = meals.pick_week(None, profile["allergies"], None, profile["weekly_budget_kes"], 1)
+    create_plan(user_id, monday.isoformat(), 1, profile["weekly_budget_kes"], profile["allergies"], "", slots)

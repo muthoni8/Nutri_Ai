@@ -8,16 +8,18 @@ came from. `kind` says how far to trust it:
     estimate    - market-price websites, not an official survey
     placeholder - no source found yet; a typical figure to replace
 
-Prices are per person. TODO: move FOODS into a `foods` table in SQLite so the
-figures can be updated each month without a code change.
+Prices are per person. The figures below are the starting prices: they are
+copied into the database's `foods` table the first time the app runs, and from
+then on the app uses the table (FOODS is reloaded from it on every request).
+To change a price, edit the row in the table, or edit it here and run
+`flask --app app reset-prices`.
 """
 import math
 import re
 
-KNBS_NOV = ("KNBS CPI, Nov 2026", "https://www.knbs.or.ke/wp-content/uploads/2026/11/Kenya-Consumer-Price-Indices-and-Inflation-Rates-November-2026.pdf")
+KNBS_NOV = ("KNBS CPI, Nov 2026, Table 3", "https://www.knbs.or.ke/wp-content/uploads/2026/11/Kenya-Consumer-Price-Indices-and-Inflation-Rates-November-2026.pdf")
 KNBS_OCT = ("KNBS CPI, Oct 2026 (via Kenyans.co.ke)", "https://www.kenyans.co.ke/news/129004-transport-costs-surge-17-october-inflation-hits-73-knbs")
 KNBS_SEP = ("KNBS CPI, Sep 2026", "https://www.knbs.or.ke/wp-content/uploads/2026/09/Kenya-Consumer-Price-Indices-and-Inflation-Rates-September-2026.pdf")
-KNBS_LEI = ("KNBS Leading Economic Indicators, Aug 2026", "https://www.knbs.or.ke/wp-content/uploads/2026/10/Kenya-Leading-Economic-Indicators-August-2026.pdf")
 AGRISOKO = ("Agrisoko market prices", "https://www.agrisoko254.com/market-intelligence/county/nairobi")
 PESIRA = ("Pesira market prices", "https://www.pesira.io/en/prices")
 HUSFARM = ("Husfarm, Nairobi market", "https://husfarm.com/markets/nairobi-market/")
@@ -50,20 +52,20 @@ FOODS = {
     "maize_cob": _food("Green maize", "Grains & flours", 20, "piece", "placeholder", NO_SOURCE, "",
                        "Typical roadside price for one cob", count_word="cobs"),
     # Legumes
-    "beans": _food("Beans", "Legumes", 182.76, "kg", "official", KNBS_SEP, "Sep 2026"),
-    "githeri_mix": _food("Githeri mix", "Legumes", round(0.5 * 61.0 + 0.5 * 182.76, 2), "kg", "derived", KNBS_LEI, "Aug-Sep 2026",
-                         "Half dry maize (KSh 61/kg, KNBS Aug 2026), half beans (KSh 182.76/kg, KNBS Sep 2026)"),
+    "beans": _food("Beans", "Legumes", 190.45, "kg", "official", KNBS_NOV, "Nov 2026", "Up 2.5% on October"),
+    "githeri_mix": _food("Githeri mix", "Legumes", round(0.5 * 72.97 + 0.5 * 190.45, 2), "kg", "derived", KNBS_NOV, "Nov 2026",
+                         "Half loose maize grain (KSh 72.97/kg), half beans (KSh 190.45/kg)"),
     "ndengu": _food("Ndengu (green grams)", "Legumes", 130, "kg", "estimate", AGRISOKO, "2026",
                     "Nairobi; Pesira lists KSh 164.54/kg"),
     # Vegetables
     "sukuma": _food("Sukuma wiki", "Vegetables", 122.49, "kg", "official", KNBS_SEP, "Sep 2026",
-                    "A bunch is taken as 150 g", piece_kg=0.15, count_word="bunches"),
+                    "A bunch is taken as 150 g. KNBS says it fell 2.5% in November but gives no new price", piece_kg=0.15, count_word="bunches"),
     "managu": _food("Managu", "Vegetables", 30, "piece", "placeholder", NO_SOURCE, "",
                     "Typical price for one bunch", count_word="bunches"),
-    "cabbage": _food("Cabbage", "Vegetables", 82.38, "kg", "official", KNBS_OCT, "Oct 2026",
+    "cabbage": _food("Cabbage", "Vegetables", 84.94, "kg", "official", KNBS_NOV, "Nov 2026",
                      "A head is taken as 1.2 kg", piece_kg=1.2, count_word="heads"),
-    "tomatoes": _food("Tomatoes", "Vegetables", 110.58, "kg", "official", KNBS_NOV, "Nov 2026"),
-    "onions": _food("Onions", "Vegetables", 122.37, "kg", "official", KNBS_OCT, "Oct 2026"),
+    "tomatoes": _food("Tomatoes", "Vegetables", 110.58, "kg", "official", KNBS_NOV, "Nov 2026", "Up 3.9% on October"),
+    "onions": _food("Onions", "Vegetables", 123.37, "kg", "official", KNBS_NOV, "Nov 2026"),
     # Starchy roots and bananas
     "sweet_potatoes": _food("Sweet potatoes", "Starchy roots", 33, "kg", "estimate",
                             ("Agrisoko, sweet potatoes", "https://www.agrisoko254.com/market-intelligence/sweet-potatoes"), "Oct 2026",
@@ -76,8 +78,8 @@ FOODS = {
     "eggs": _food("Eggs", "Protein", round(223.25 / 12, 2), "piece", "estimate", NUMBEO, "Dec 2026",
                   "KSh 223.25 a dozen"),
     # Dairy
-    "milk": _food("Milk", "Dairy", round(64.13 * 2, 2), "l", "official", KNBS_OCT, "Oct 2026",
-                  "Packet milk, KSh 64.13 for 500 ml"),
+    "milk": _food("Milk", "Dairy", round(69.00 * 2, 2), "l", "official", KNBS_NOV, "Nov 2026",
+                  "Fresh packet milk, KSh 69 for 500 ml (up 7.6% on October)"),
     # Fruit
     "bananas": _food("Bananas", "Fruit", round(56.45 / 0.4536, 2), "kg", "estimate", NUMBEO, "Dec 2026",
                      "KSh 56.45 per lb; one banana is taken as 120 g", piece_kg=0.12, count_word=""),
@@ -85,11 +87,21 @@ FOODS = {
     "avocado": _food("Avocado", "Fruit", 25, "kg", "estimate", AGROMARKET, "undated",
                      "Looks like a wholesale price; one avocado is taken as 250 g", piece_kg=0.25, count_word=""),
     # Pantry
-    "sugar": _food("Sugar", "Pantry", 163.84, "kg", "official", KNBS_OCT, "Oct 2026"),
-    "cooking_oil": _food("Cooking oil", "Pantry", 361.04, "l", "official", KNBS_OCT, "Oct 2026"),
+    "sugar": _food("Sugar", "Pantry", 162.74, "kg", "official", KNBS_NOV, "Nov 2026"),
+    "cooking_oil": _food("Cooking oil", "Pantry", 361.04, "l", "official", KNBS_OCT, "Oct 2026",
+                         "Not in the November table, so October's price is used"),
     "tea_leaves": _food("Tea leaves", "Pantry", 600, "kg", "placeholder", NO_SOURCE, "",
                         "About KSh 300 for 500 g"),
 }
+
+SEED_FOODS = dict(FOODS)
+
+
+def use_foods(foods):
+    """Price meals with `foods` (the rows from the database) from now on."""
+    global FOODS
+    FOODS = foods
+
 
 # Words in an ingredient line that name a food.
 ALIASES = {
@@ -184,14 +196,14 @@ def _show_qty(food, qty):
     return f"{qty:.1f} kg".replace(".0 kg", " kg") if qty >= 1 else f"{round(qty * 1000, -1):.0f} g"
 
 
-def shopping_list(days):
-    """Everything a week of meals needs, one line per food, costed from FOODS."""
+def shopping_list(days, people=1):
+    """Everything a week of meals needs for `people`, one line per food, costed from FOODS."""
     totals = {}
     for d in days:
         for m in d["meals"]:
             for line in m["ingredients"]:
                 for k, q in ingredient_parts(line):
-                    totals[k] = totals.get(k, 0) + q
+                    totals[k] = totals.get(k, 0) + q * people
     order = list(FOODS)
     items = []
     for k in sorted(totals, key=order.index):

@@ -34,7 +34,13 @@
           <strong class="text-ok">{{ kes(budget_left) }} to spare</strong> from your budget.
         {%- else %}
           This week's plan costs {{ kes(plan.total_cost_kes) }}, which is
-          <strong class="text-over">{{ kes(-budget_left) }} over</strong> your budget. A new plan or a bigger budget will fix that.
+          <strong class="text-over">{{ kes(-budget_left) }} over</strong> its budget.
+          {%- if plan.cheapest_kes and plan.cheapest_kes > plan.weekly_budget_kes %}
+          Even the cheapest meals cost {{ kes(plan.cheapest_kes) }} a week at today's prices.
+          <a href="{{ url_for('generate_plan') }}">Make a new plan</a> with a bigger budget.
+          {%- else %}
+          Prices have gone up since it was made. Shuffle the meals and the week will fit again.
+          {%- endif %}
         {%- endif %}
       </p>
     </header>

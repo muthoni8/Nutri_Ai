@@ -14,7 +14,7 @@
       <p class="plan-crumb no-print"><a href="{{ url_for('plan_history') }}">My plans</a> /</p>
       <h1>{{ plan.title }}</h1>
       <p class="view-sub">
-        Made {{ plan.created_at }}{% if plan.excluded_allergens %} · leaves out {{ plan.excluded_allergens | join(", ") }}{% endif %}
+        Made {{ plan.created_at }}{% if plan.people %} · for {{ "1 person" if plan.people == 1 else plan.people ~ " people" }}{% endif %}{% if plan.excluded_allergens %} · leaves out {{ plan.excluded_allergens | join(", ") }}{% endif %}
       </p>
     </div>
     <div class="dash-card-tools no-print">
@@ -27,6 +27,20 @@
       <a class="btn btn-sm" href="{{ url_for('generate_plan') }}">New plan</a>
     </div>
   </header>
+
+  {% if plan.fits_budget == false %}
+    <p class="plan-alert" role="alert">
+      <strong>This plan now costs more than its {{ kes(plan.weekly_budget_kes) }} budget.</strong>
+      {% if plan.cheapest_kes > plan.weekly_budget_kes %}
+        Even the cheapest meals for {{ "1 person" if plan.people == 1 else plan.people ~ " people" }} cost {{ kes(plan.cheapest_kes) }} a week at today's prices.
+        <a href="{{ url_for('generate_plan') }}">Make a new plan</a> with a bigger budget or fewer people.
+      {% elif is_current %}
+        Food prices have gone up since it was made. Press <strong>Shuffle</strong> and cheaper meals will bring it back within budget.
+      {% else %}
+        Food prices have gone up since it was made.
+      {% endif %}
+    </p>
+  {% endif %}
 
   {# ---------- the week in numbers, same receipt style as the dashboard ---------- #}
   <section class="dash-ledger plan-ledger" aria-label="Plan summary">
