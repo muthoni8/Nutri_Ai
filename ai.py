@@ -189,6 +189,21 @@ def call_gemini(prompt, schema):
     return json.loads(response.text)
 
 
+def check_connection():
+    """One tiny request, to see whether the key and model work. Returns (ok, message).
+    The key itself is never printed."""
+    key = api_key()
+    if not key:
+        return False, "No GEMINI_API_KEY found. Put it in .env in the project folder (see .env.example)."
+    kind = "auth key (AQ.)" if key.startswith("AQ.") else "standard key (AIza)" if key.startswith("AIza") else "key"
+    try:
+        data = call_gemini('Reply with {"ok": true}.', {"type": "object", "properties": {"ok": {"type": "boolean"}},
+                                                         "required": ["ok"]})
+    except Exception as e:  # show Google's reason, e.g. 401 ACCESS_TOKEN_TYPE_UNSUPPORTED or 404 model not found
+        return False, f"Gemini refused the request ({kind}, model {model_name()}): {e}"
+    return bool(data.get("ok")), f"Gemini works: {kind}, model {model_name()}."
+
+
 def clean_meals(data, avoid, codes):
     """Turn Gemini's answer into meals the app can use, dropping any that break a rule.
 

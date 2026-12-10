@@ -22,7 +22,7 @@ Open http://127.0.0.1:5000 in your browser. The first time it starts, the app cr
 
 Or sign up for your own account.
 
-**Turning on Gemini.** Copy `.env.example` to `.env` and put your key from [Google AI Studio](https://aistudio.google.com/apikey) after `GEMINI_API_KEY=`. Restart the app. Git ignores `.env`, so the key never reaches GitHub. Without a key everything still works with the built-in meals. To start again from scratch, stop the app, delete `instance/nutriai.db` and start it again.
+**Turning on Gemini.** Copy `.env.example` to `.env` and put your key from [Google AI Studio](https://aistudio.google.com/apikey) after `GEMINI_API_KEY=`. New keys start with `AQ.`; that is normal. Check it works with `flask --app app check-gemini`, then restart the app. Git ignores `.env`, so the key never reaches GitHub. Without a key everything still works with the built-in meals. To start again from scratch, stop the app, delete `instance/nutriai.db` and start it again.
 
 ## What's inside
 

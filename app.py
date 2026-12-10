@@ -52,6 +52,13 @@ csrf = CSRFProtect(app)  # every POST form must carry the hidden csrf_token fiel
 db.init_app(app)
 
 
+@app.cli.command("check-gemini")
+def check_gemini_command():
+    """flask --app app check-gemini : test the Gemini key with one tiny request."""
+    ok, message = ai.check_connection()
+    print(("OK  " if ok else "PROBLEM  ") + message)
+
+
 @app.errorhandler(CSRFError)
 def csrf_failed(_):
     """A form came without a valid token: old page, or sent from another website."""
