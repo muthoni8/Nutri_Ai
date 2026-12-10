@@ -79,7 +79,6 @@ The header sits see-through on top of that photo and turns solid white once you 
 - Landing page meal: Victor Birai ([@tekniq](https://unsplash.com/@tekniq) on Unsplash)
 - "How it works" photos: Ahmed Nasiru, Photos By Beks and Keesha's Kitchen (Unsplash)
 - Log in / sign up video: from Pexels
-- Market photo (`auth-market-*.webp`, not used right now but kept in case it comes back): Ivan Sabayuki (Unsplash)
 
 ## What's next
 
