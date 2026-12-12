@@ -70,14 +70,21 @@ def send_test_email_command(address):
     if not mailer.configured():
         print("PROBLEM  No MAIL_USERNAME and MAIL_PASSWORD found. Put them in .env (see .env.example).")
         return
+    app_password_help = ("For Gmail, MAIL_PASSWORD must be an app password: 16 lowercase letters, shown as four "
+                         "groups of four (Google Account > Security > 2-Step Verification on > App passwords). "
+                         "The account's normal password won't work.")
+    if mailer.looks_like_normal_password():
+        print("WARNING  MAIL_PASSWORD doesn't look like a Gmail app password. " + app_password_help)
     msg = mailer.build(address, "NutriAI test email", "If you can read this, NutriAI can send email.",
                        "<p>If you can read this, NutriAI can send email.</p>")
     try:
         mailer.deliver(msg)
     except smtplib.SMTPAuthenticationError as e:
-        print(f"PROBLEM  The mail server refused the username or password ({e.smtp_code}). For Gmail, "
-              "MAIL_PASSWORD must be an app password (Google Account > Security > App passwords), "
-              "which needs 2-Step Verification on.")
+        print(f"PROBLEM  The mail server refused the username or password ({e.smtp_code}). " + app_password_help)
+        return
+    except smtplib.SMTPServerDisconnected as e:
+        print(f"PROBLEM  The mail server hung up ({e}). When the connection itself works, this is usually "
+              "a password it won't accept. " + app_password_help)
         return
     except Exception as e:
         print(f"PROBLEM  Couldn't send: {e}")

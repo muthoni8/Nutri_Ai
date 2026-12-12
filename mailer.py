@@ -29,6 +29,15 @@ def configured():
     return bool(setting("MAIL_USERNAME") and setting("MAIL_PASSWORD"))
 
 
+def looks_like_normal_password():
+    """True if sending through Gmail with a password that isn't shaped like an app password
+    (16 lowercase letters). Gmail refuses a normal account password from apps."""
+    if "gmail.com" not in setting("MAIL_SERVER", "smtp.gmail.com"):
+        return False
+    p = (setting("MAIL_PASSWORD") or "").replace(" ", "")
+    return not (len(p) == 16 and p.isalpha() and p.isascii())
+
+
 def build(to, subject, text, html_body):
     msg = EmailMessage()
     msg["Subject"] = subject
