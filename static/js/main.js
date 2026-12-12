@@ -208,32 +208,37 @@
       sync(false);
     }
 
-    // While the plan is made (30 to 60 seconds with Gemini), cover the page with a panel that
-    // walks through the steps and counts the seconds, so it's clear nothing has frozen.
-    const planning = $("[data-planning]");
-    const label = $(".btn-label", genBtn);
-    const status = $("[data-generate-status]");
-    const idleLabel = label.textContent, idleStatus = status.textContent;
-    let timer = 0;
+  }
 
-    function stopPlanning() {
-      clearInterval(timer);
-      genBtn.classList.remove("is-loading");
-      label.textContent = idleLabel;
-      status.textContent = idleStatus;
-      syncOnline(); // re-enables the button unless the device is offline
-      if (planning) planning.hidden = true;
-    }
-
-    genForm.addEventListener("submit", () => {
-      genBtn.disabled = true;
-      genBtn.classList.add("is-loading");
-      label.textContent = "Planning your week…";
-      status.textContent = "Planning meals around you, within your budget and without your allergens…";
-      if (!planning) return;
-      const steps = $$("[data-step]", planning);
-      const elapsed = $("[data-planning-elapsed]", planning);
-      const slow = $("[data-planning-slow]", planning);
+  /* ---------- waiting for Gemini ([data-ai-form]) ----------
+     A form that asks Gemini can take 30 to 60 seconds. When it is sent, cover the page with
+     its "please wait" panel (partials/ai_wait.html, the id in data-ai-form), tick off the
+     panel's steps as time passes and count the seconds, so it's clear nothing has frozen. */
+  let waitTimer = 0;
+  const waiting = [];
+  function stopWaiting() {
+    clearInterval(waitTimer);
+    document.body.classList.remove("is-planning");
+    waiting.splice(0).forEach(({ panel, btn, label, idle }) => {
+      panel.hidden = true;
+      if (btn) { btn.classList.remove("is-loading"); btn.disabled = false; }
+      if (label) label.textContent = idle;
+    });
+    syncOnline(); // keeps New plan's button off while the device is offline
+  }
+  $$("form[data-ai-form]").forEach((form) => {
+    form.addEventListener("submit", () => {
+      const panel = document.getElementById(form.dataset.aiForm);
+      const btn = $('button[type="submit"]', form);
+      const label = btn && $(".btn-label", btn);
+      const idle = label ? label.textContent : "";
+      if (btn) { btn.disabled = true; btn.classList.add("is-loading"); }
+      if (label) label.textContent = "Working…";
+      if (!panel) return;
+      waiting.push({ panel, btn, label, idle });
+      const steps = $$("[data-step]", panel);
+      const elapsed = $("[data-planning-elapsed]", panel);
+      const slow = $("[data-planning-slow]", panel);
       const started = Date.now();
       const tick = () => {
         const s = Math.floor((Date.now() - started) / 1000);
@@ -246,17 +251,21 @@
         });
         slow.hidden = s < 60;
       };
-      planning.hidden = false;
+      panel.hidden = false;
       document.body.classList.add("is-planning");
       tick();
-      timer = setInterval(tick, 1000);
+      waitTimer = setInterval(tick, 1000);
     });
+  });
+  // Coming back with the browser's Back button can restore a page mid-wait: reset it.
+  window.addEventListener("pageshow", (e) => { if (e.persisted) stopWaiting(); });
 
-    // Coming back with the browser's Back button can restore this page mid-"planning": reset it.
-    window.addEventListener("pageshow", (e) => {
-      if (e.persisted) { document.body.classList.remove("is-planning"); stopPlanning(); }
-    });
-  }
+  /* ---------- ready-made requests: a button that fills in a text box ([data-fill]) ---------- */
+  $$("[data-fill]").forEach((b) => b.addEventListener("click", () => {
+    const box = document.getElementById(b.dataset.fillTarget);
+    box.value = b.dataset.fill;
+    box.focus();
+  }));
 
   /* ---------- tabs (days of the week + shopping list) ---------- */
   $$("[data-tabs]").forEach((root) => {

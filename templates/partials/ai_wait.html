@@ -1,0 +1,20 @@
+{#- A "please wait" panel for a form that asks Gemini. Give the form data-ai-form="<id>";
+    main.js shows the panel with that id when the form is sent and counts the seconds.
+    steps: optional [(seconds, label), ...], ticked off as time passes. Their timing is
+    an estimate: the request is a single call, with no progress to report. -#}
+{% macro ai_wait(id, title, text, steps=(), slow="Taking longer than usual, but still working.") %}
+<div class="planning" id="{{ id }}" data-planning hidden>
+  <div class="planning-card" role="status" aria-live="polite">
+    <span class="planning-spinner" aria-hidden="true"></span>
+    <h2>{{ title }}</h2>
+    <p class="muted">{{ text }}</p>
+    {% if steps %}
+      <ol class="planning-steps">
+        {% for seconds, label in steps %}<li data-step="{{ seconds }}">{{ label }}</li>{% endfor %}
+      </ol>
+    {% endif %}
+    <p class="planning-time"><span data-planning-elapsed>0</span> seconds</p>
+    <p class="planning-slow hint" data-planning-slow hidden>{{ slow }}</p>
+  </div>
+</div>
+{% endmacro %}

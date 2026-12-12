@@ -281,6 +281,12 @@ def split_amount(ingredient):
     return (m.group(1), m.group(2)) if m else (ingredient, "")
 
 
+@app.template_filter("paragraphs")
+def paragraphs(text):
+    """The assistant's answers keep their blank-line paragraph breaks: one <p> each."""
+    return [p.strip() for p in (text or "").replace("\r", "").split("\n\n") if p.strip()]
+
+
 @app.context_processor
 def inject_globals():
     return {"current_user": g.get("user")}
@@ -603,7 +609,8 @@ def view_plan(plan_id):
     latest = latest_plan_id()
     eaten, spent = eaten_in(plan) if plan_id == latest else (set(), 0)
     return render_template("plans/view.html", plan=plan, latest_plan_id=latest, eaten=eaten, spent=spent,
-                           short=shortfall(plan, current_profile()))
+                           short=shortfall(plan, current_profile()),
+                           changes=db.messages(g.user["id"], f"plan:{plan_id}", 10))
 
 
 def _latest_or_404(plan_id):
@@ -632,6 +639,59 @@ def shuffle_plan(plan_id):
     if request.form.get("back") == "dashboard":
         return redirect(dashboard_url(request.form.get("view")))
     return redirect(url_for("view_plan", plan_id=plan_id))
+
+
+def gemini_unavailable_message():
+    if not ai.api_key():
+        return "The AI assistant isn't switched on: there's no Gemini key on this server."
+    return "We couldn't reach the AI assistant just now. Please try again in a minute."
+
+
+@app.route("/plans/<int:plan_id>/revise", methods=["POST"])
+@login_required
+def revise_plan(plan_id):
+    """Change the latest plan as the person asks, in their own words."""
+    row = _latest_or_404(plan_id)
+    wish = " ".join(request.form.get("request", "").split())[:300]
+    back = redirect(url_for("view_plan", plan_id=plan_id) + "#change-plan")
+    if not wish:
+        flash("Type what you'd like changed, for example \"no fish this week\".", "error")
+        return back
+    profile = current_profile()
+    avoid = avoid_list(profile)
+    plan = build_plan_view(row)
+    locked = {k: v["name"] for k, v in db.eaten_meals(plan_id).items() if row["slots"].get(k) == v["name"]}
+    try:
+        new_meals, changed, reply, dropped = ai.revise_plan(
+            g.user["name"], profile, daily_targets(profile), plan, wish, set(locked), avoid)
+    except Exception as e:
+        app.logger.warning("Plan change failed: %s", e)
+        flash(gemini_unavailable_message(), "error")
+        return back
+
+    notes = []
+    if changed:
+        db.add_custom_meals(plan_id, new_meals)
+        custom = db.get_plan(g.user["id"], plan_id)["custom_meals"]
+        # The changed meals stay as asked; other meals may be swapped for cheaper ones to keep the budget.
+        slots, fits = meals.pick_week(random.randrange(1, 2**31), avoid, {**locked, **changed},
+                                      row["weekly_budget_kes"], row["people"], extra=custom,
+                                      start_with={**row["slots"], **changed})
+        db.replace_meals(plan_id, slots, avoid)
+        days = plan["days"]
+        notes.append("Changed: " + "; ".join(
+            f"{days[di]['day']} {t.lower()} is now {name}" for (di, t), name in sorted(
+                changed.items(), key=lambda kv: (kv[0][0], meals.MEAL_ORDER.index(kv[0][1])))) + ".")
+        if not fits:
+            notes.append("The week now costs more than its budget, even with the cheapest other meals.")
+    if dropped:
+        notes.append(f"{dropped} suggested meal{'s were' if dropped != 1 else ' was'} left out because "
+                     f"{'they' if dropped != 1 else 'it'} broke your allergies, your diet or a meal already eaten.")
+    answer = "\n\n".join([reply or "Done."] + notes)
+    db.add_messages(g.user["id"], f"plan:{plan_id}", ("user", wish), ("ai", answer))
+    flash("Your plan has been updated." if changed else "Nothing was changed. See the reply below.",
+          "success" if changed else "info")
+    return back
 
 
 @app.route("/plans/<int:plan_id>/eaten", methods=["POST"])

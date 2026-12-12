@@ -1,0 +1,9 @@
+{#- A conversation with the assistant. Needs `thread`: messages from db.messages, oldest first. -#}
+<ol class="ai-thread">
+  {% for msg in thread %}
+    <li class="ai-msg ai-msg-{{ msg.role }}">
+      <span class="ai-who">{{ "You" if msg.role == "user" else "NutriAI" }}</span>
+      {% for para in msg.text | paragraphs %}<p>{{ para }}</p>{% endfor %}
+    </li>
+  {% endfor %}
+</ol>

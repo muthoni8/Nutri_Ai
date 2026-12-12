@@ -42,6 +42,7 @@ The plan is to use Flask, SQLite and the Google Gemini API, so I kept the fronte
 | `/dashboard` | `dashboard.html` | Your home screen: this week's meals (it opens on today), what each day costs, calories against your target, protein/carbs/fat bars, where your money is going by food group, and your recent plans |
 | `/plans/new` | `plans/generate.html` | Settings for your next 7-day plan: budget (any amount), start day, how many people, and notes. Gemini plans the week from these and your profile. |
 | `/plans/<id>` | `plans/view.html` | A full plan: breakfast, lunch, supper and a snack for each day, with cost, calories and macros. It also has a shopping list (your ticks are saved on your device) and a print-friendly view. |
+| `/plans/<id>/revise` | (form on `plans/view.html`) | "Change this plan in your own words": type a request such as "no fish this week" and Gemini replaces just the meals it needs to. Eaten meals never change, and allergies, diet and budget are checked again. Past requests and replies are listed under the box. |
 | `/plans` | `plans/history.html` | Your past plans |
 | `/prices` | `prices.html` | Every food's price and where it came from (open to everyone, no login needed) |
 
@@ -51,7 +52,7 @@ The plan is to use Flask, SQLite and the Google Gemini API, so I kept the fronte
 app.py          the routes
 ai.py           asks Gemini for a week planned around one person, then checks every meal it sends
 nutrition.py    BMR and daily targets using Mifflin-St Jeor (main.js has the same maths for the live preview)
-db.py           the SQLite tables and every query (users, profiles, plans, plan_meals, eaten_meals, foods)
+db.py           the SQLite tables and every query (users, profiles, plans, plan_meals, eaten_meals, foods, ai_messages)
 meals.py        the meal list, the profile form's options, and the planner that keeps a week within budget
 prices.py       food prices with their sources; meal costs and shopping lists are worked out from these
 templates/      the pages and the shared bits (partials)
@@ -79,7 +80,9 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 **Security.** Passwords are stored hashed (werkzeug). Every form carries a hidden token (Flask-WTF's CSRF protection), so other websites can't submit NutriAI forms in a logged-in person's name. The key that signs log-ins is made at random on first start and kept in `instance/secret_key`, which git ignores. On a server, set the `NUTRIAI_SECRET_KEY` environment variable instead.
 
-**How Gemini is used.** Not as a chatbot. When someone makes a plan, `ai.py` sends Gemini their whole picture: age, sex, weight, height and activity, their calorie and protein targets, allergies, diet, favourite staples, budget, household size, their notes for the week, last week's meals (so the new week is different) and today's food prices. Gemini must answer in a fixed JSON shape: 28 meals built only from foods on the price list, in set units, plus a short note to the person on why the week suits them. The app trusts none of it blindly. It drops any meal with an unknown food, a silly amount, or something the person is allergic to or doesn't eat. It works out every cost itself from the price list, and it keeps the week within budget by swapping in cheaper meals. Any empty slots are filled from the built-in meals. If Gemini can't be reached, the plan is made from the built-in meals instead. A plan's Gemini meals are saved with it, so Shuffle keeps using them.
+**How Gemini is used.** When someone makes a plan, `ai.py` sends Gemini their whole picture: age, sex, weight, height and activity, their calorie and protein targets, allergies, diet, favourite staples, budget, household size, their notes for the week, last week's meals (so the new week is different) and today's food prices. Gemini must answer in a fixed JSON shape: 28 meals built only from foods on the price list, in set units, plus a short note to the person on why the week suits them. The app trusts none of it blindly. It drops any meal with an unknown food, a silly amount, or something the person is allergic to or doesn't eat. It works out every cost itself from the price list, and it keeps the week within budget by swapping in cheaper meals. Any empty slots are filled from the built-in meals. If Gemini can't be reached, the plan is made from the built-in meals instead. A plan's Gemini meals are saved with it, so Shuffle keeps using them.
+
+On the latest plan, people can also ask for changes in their own words. Gemini gets the plan, which meals are already eaten, and the request, and answers with a short reply and only the meals it replaces. Those go through the same checks, so a request like "add peanut butter" from someone with a peanut allergy changes nothing. The changed meals are locked in, and other meals are swapped for cheaper ones if that's needed to stay within budget. Requests and replies are kept in the `ai_messages` table. Every form that asks Gemini shows a "please wait" panel (`partials/ai_wait.html`), because answers take 20 to 60 seconds.
 
 **Allergies and diets** are checked against the foods actually in a meal, not just its words, so a fish allergy rules out omena, a wheat allergy rules out chapati and bread, and vegetarian and vegan rule out omena, milk and eggs.
 

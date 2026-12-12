@@ -923,3 +923,29 @@ body.is-planning { overflow: hidden; }
 
 /* A plan that falls short of the person's needs (small budget): a notice, not an error. */
 .plan-alert-soft { border-color: #f0d9b0; border-left-color: var(--amber-600); background: var(--amber-100); }
+
+/* ---------- talking to the AI: request boxes, idea buttons, conversations ---------- */
+.ai-card { margin: 0 0 1rem; padding: 1rem 1.1rem; border: 1px solid var(--rule); border-radius: 12px; background: #fff; }
+.ai-card h2 { margin: 0 0 .6rem; font-family: var(--serif); font-size: 1.05rem; }
+.ai-ask { display: grid; gap: .6rem; }
+.ai-ask textarea { width: 100%; min-height: 2.9rem; resize: vertical; font: inherit; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.ai-ask textarea:focus { outline: 2px solid var(--brand-600); outline-offset: 1px; border-color: transparent; }
+.ai-ask .btn { justify-self: start; display: inline-flex; align-items: center; gap: .5rem; }
+@media (min-width: 640px) {
+  .ai-ask { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+  .ai-ask .btn { min-height: 2.9rem; }
+}
+.ai-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .7rem 0 0; }
+.chip-btn { font: inherit; font-size: .82rem; padding: .25rem .7rem; border: 1px solid var(--brand-100); border-radius: 999px; background: var(--brand-50); color: var(--brand-700); cursor: pointer; }
+.chip-btn:hover { background: var(--brand-100); }
+.chip-btn:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; }
+.ai-card .hint { margin: .6rem 0 0; }
+.ai-history { margin-top: .9rem; border-top: 1px solid var(--rule-soft); padding-top: .7rem; }
+.ai-history summary { cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--ink-2); }
+.ai-thread { list-style: none; margin: .7rem 0 0; padding: 0; display: grid; gap: .6rem; }
+.ai-msg { max-width: 46rem; padding: .6rem .85rem; border-radius: 12px; font-size: .93rem; }
+.ai-msg p { margin: 0 0 .45rem; white-space: pre-line; line-height: 1.5; }
+.ai-msg p:last-child { margin-bottom: 0; }
+.ai-msg-user { justify-self: end; background: var(--brand-50); border: 1px solid var(--brand-100); }
+.ai-msg-ai { justify-self: start; background: var(--paper); border: 1px solid var(--rule); }
+.ai-who { display: block; margin-bottom: .15rem; font-size: .72rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-3); }

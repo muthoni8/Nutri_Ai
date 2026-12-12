@@ -103,6 +103,19 @@ CREATE TABLE IF NOT EXISTS eaten_meals (
     eaten_at  TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (plan_id, day_idx, meal_type)
 );
+
+-- What people asked NutriAI's assistant and what it answered. `topic` says which
+-- conversation: 'chat' (the assistant page), 'plan:<id>' (changes asked for on a
+-- plan) or 'meal:<plan id>:<day>:<meal type>' (questions about one meal).
+CREATE TABLE IF NOT EXISTS ai_messages (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    topic      TEXT NOT NULL,
+    role       TEXT NOT NULL CHECK (role IN ('user', 'ai')),
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ai_messages_by_topic ON ai_messages (user_id, topic, id);
 """
 
 DEMO_EMAIL = "demo@nutriai.test"
@@ -245,15 +258,26 @@ def create_plan(user_id, start_date, people, budget, allergies, notes, slots,
         """INSERT INTO plans (user_id, start_date, people, weekly_budget_kes, excluded_allergens, notes, summary, source)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
         (user_id, start_date, people, budget, json.dumps(list(allergies)), notes, summary, source))
-    db.executemany(
-        """INSERT OR IGNORE INTO plan_custom_meals
-               (plan_id, name, meal_type, ingredients, calories, protein_g, carbs_g, fat_g)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        [(cur.lastrowid, m["name"], m["type"], json.dumps(m["ingredients"]), m["calories"], m["protein_g"],
-          m["carbs_g"], m["fat_g"]) for m in custom_meals])
+    _write_custom_meals(cur.lastrowid, custom_meals, "OR IGNORE")
     _write_slots(cur.lastrowid, slots)
     db.commit()
     return cur.lastrowid
+
+
+def _write_custom_meals(plan_id, custom_meals, conflict):
+    get_db().executemany(
+        f"""INSERT {conflict} INTO plan_custom_meals
+               (plan_id, name, meal_type, ingredients, calories, protein_g, carbs_g, fat_g)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        [(plan_id, m["name"], m["type"], json.dumps(m["ingredients"]), m["calories"], m["protein_g"],
+          m["carbs_g"], m["fat_g"]) for m in custom_meals])
+
+
+def add_custom_meals(plan_id, custom_meals):
+    """Add meals made for a plan after it was made (a change asked for in words).
+    A meal with the same name as one already there replaces it."""
+    _write_custom_meals(plan_id, custom_meals, "OR REPLACE")
+    get_db().commit()
 
 
 def _write_slots(plan_id, slots):
@@ -319,6 +343,37 @@ def set_eaten(plan_id, day_idx, meal_type, meal_name, cost_kes):
 def unset_eaten(plan_id, day_idx, meal_type):
     get_db().execute("DELETE FROM eaten_meals WHERE plan_id = ? AND day_idx = ? AND meal_type = ?",
                      (plan_id, day_idx, meal_type))
+    get_db().commit()
+
+
+# --------------------------------------------------------------------------- the assistant
+def add_messages(user_id, topic, *messages):
+    """Save messages in order, each a (role, text) pair; role is 'user' or 'ai'."""
+    get_db().executemany("INSERT INTO ai_messages (user_id, topic, role, text) VALUES (?, ?, ?, ?)",
+                         [(user_id, topic, role, text) for role, text in messages])
+    get_db().commit()
+
+
+def messages(user_id, topic, limit=40):
+    """The latest `limit` messages in one conversation, oldest first."""
+    rows = get_db().execute(
+        "SELECT role, text, created_at FROM ai_messages WHERE user_id = ? AND topic = ? ORDER BY id DESC LIMIT ?",
+        (user_id, topic, limit)).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def messages_by_topic(user_id, prefix):
+    """{topic: [messages, oldest first]} for every conversation whose topic starts with `prefix`."""
+    out = {}
+    for r in get_db().execute(
+            "SELECT topic, role, text, created_at FROM ai_messages WHERE user_id = ? AND topic LIKE ? ORDER BY id",
+            (user_id, prefix.replace("%", "") + "%")):
+        out.setdefault(r["topic"], []).append({k: r[k] for k in ("role", "text", "created_at")})
+    return out
+
+
+def clear_messages(user_id, topic):
+    get_db().execute("DELETE FROM ai_messages WHERE user_id = ? AND topic = ?", (user_id, topic))
     get_db().commit()
 
 

@@ -3,6 +3,7 @@
 {% block body_class %}page-dash page-plan{% endblock %}
 
 {% macro kes(n) %}KES {{ "{:,}".format(n) }}{% endmacro %}
+{% from "partials/ai_wait.html" import ai_wait %}
 
 {% block content %}
 {% set is_current = plan.id == latest_plan_id %}
@@ -58,6 +59,41 @@
       {% if plan.weekly_budget_kes < plan.total_cost_kes or plan.meal_count < 28 %}The budget is too small for full meals{% if plan.meal_count < 28 %}, so some snacks are left out{% endif %}. {% endif %}
       A bigger budget, or planning for fewer people, would close the gap.
     </p>
+  {% endif %}
+
+  {# ---------- change the plan in your own words (latest plan only) ---------- #}
+  {% if is_current %}
+    <section class="ai-card no-print" id="change-plan" aria-labelledby="change-plan-title">
+      <h2 id="change-plan-title">Change this plan in your own words</h2>
+      <form method="post" action="{{ url_for('revise_plan', plan_id=plan.id) }}" class="ai-ask" data-ai-form="wait-revise">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="change-request" class="visually-hidden">What would you like changed?</label>
+        <textarea id="change-request" name="request" rows="2" maxlength="300" required
+                  placeholder="e.g. No fish this week, or make the suppers cheaper"></textarea>
+        <button class="btn" type="submit"><span class="btn-label">Change my plan</span><span class="spinner" aria-hidden="true"></span></button>
+      </form>
+      <div class="ai-chips" aria-label="Ideas">
+        {% for idea in ["No fish this week", "Make the suppers cheaper", "More protein", "Quicker breakfasts", "Swap Tuesday's lunch"] %}
+          <button type="button" class="chip-btn" data-fill="{{ idea }}" data-fill-target="change-request">{{ idea }}</button>
+        {% endfor %}
+      </div>
+      <p class="hint">Meals you've eaten stay as they are. Your allergies, diet and budget are still checked.</p>
+      {#- The latest request and reply are shown; earlier ones fold away, so the meals stay near the top. -#}
+      {% if changes %}
+        {% set older, latest = changes[:-2], changes[-2:] %}
+        <div class="ai-history">
+          {% if older %}
+            <details>
+              <summary>Earlier requests ({{ (older | length + 1) // 2 }})</summary>
+              {% with thread = older %}{% include "partials/ai_thread.html" %}{% endwith %}
+            </details>
+          {% endif %}
+          {% with thread = latest %}{% include "partials/ai_thread.html" %}{% endwith %}
+        </div>
+      {% endif %}
+    </section>
+    {{ ai_wait("wait-revise", "Changing your plan", "Usually 20 to 40 seconds. Please keep this page open.",
+               [(0, "Reading your request"), (4, "Choosing new meals"), (25, "Checking allergens, diet and budget")]) }}
   {% endif %}
 
   {# ---------- the week in numbers, same receipt style as the dashboard ---------- #}

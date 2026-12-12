@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}New meal plan{% endblock %}
 {% block body_class %}page-dash page-form{% endblock %}
+{% from "partials/ai_wait.html" import ai_wait %}
 
 {% block content %}
 <div class="page-head">
@@ -11,7 +12,7 @@
 </div>
 
 <div class="grid-main-aside">
-  <form method="post" class="card form" data-generate-form>
+  <form method="post" class="card form" data-generate-form data-ai-form="wait-plan">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <h2>This week's plan</h2>
 
@@ -75,22 +76,9 @@
   </aside>
 </div>
 
-{#- Shown by main.js while the plan is being made (Gemini takes 30 to 60 seconds). The steps
-    are the real order of the work; their timing is an estimate, since the request is one call. -#}
-<div class="planning" data-planning hidden>
-  <div class="planning-card" role="status" aria-live="polite">
-    <span class="planning-spinner" aria-hidden="true"></span>
-    <h2>Planning your week</h2>
-    <p class="muted">This usually takes 30 to 60 seconds. Please keep this page open.</p>
-    <ol class="planning-steps">
-      <li data-step="0">Reading your profile and daily targets</li>
-      <li data-step="3">Checking today's food prices</li>
-      <li data-step="7">Choosing meals around you</li>
-      <li data-step="32">Checking every meal for allergens and your diet</li>
-      <li data-step="40">Fitting the week to your budget</li>
-    </ol>
-    <p class="planning-time"><span data-planning-elapsed>0</span> seconds</p>
-    <p class="planning-slow hint" data-planning-slow hidden>Taking longer than usual, but still working. If the planner doesn't answer, you'll get our standard meals instead.</p>
-  </div>
-</div>
+{{ ai_wait("wait-plan", "Planning your week", "This usually takes 30 to 60 seconds. Please keep this page open.",
+           [(0, "Reading your profile and daily targets"), (3, "Checking today's food prices"),
+            (7, "Choosing meals around you"), (32, "Checking every meal for allergens and your diet"),
+            (40, "Fitting the week to your budget")],
+           "Taking longer than usual, but still working. If the planner doesn't answer, you'll get our standard meals instead.") }}
 {% endblock %}
