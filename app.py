@@ -1,8 +1,8 @@
 """NutriAI - Flask entry point.
 
 Accounts, profiles, plans, meals eaten and food prices are stored in SQLite
-(see db.py). Meals come from the list in meals.py and are kept within each
-plan's budget. The Gemini call is still a TODO in generate_plan.
+(see db.py). Each week is planned by Gemini around the person (ai.py), or from
+the built-in meals in meals.py without it, and kept within the plan's budget.
 """
 import os
 import random
@@ -133,6 +133,8 @@ def build_plan_view(row):
     budget = row["weekly_budget_kes"]
     fits = total <= budget
     days_with_meals = [d for d in days if d["meals"]] or days
+    avg = {k: round(sum(d["totals"][k] for d in days_with_meals) / len(days_with_meals))
+           for k in ("calories", "protein_g")}
     return {
         "id": row["id"],
         "title": f"Week of {_short_date(start)}",
@@ -148,7 +150,9 @@ def build_plan_view(row):
                                                                    row["custom_meals"]),
         "summary": row["summary"],
         "source": row["source"],
-        "avg_calories": round(sum(d["totals"]["calories"] for d in days_with_meals) / len(days_with_meals)),
+        "avg_calories": avg["calories"],
+        "avg_protein_g": avg["protein_g"],
+        "meal_count": sum(len(d["meals"]) for d in days),
         "excluded_allergens": row["excluded_allergens"],
         "days": days,
         "shopping_list": shop,
@@ -164,6 +168,21 @@ def load_plan(plan_id):
     """One of the user's plans, ready to show, or None."""
     row = db.get_plan(g.user["id"], plan_id)
     return build_plan_view(row) if row else None
+
+
+def shortfall(plan, profile):
+    """How far a plan falls short of the person's daily needs, or None if it covers them.
+
+    A small budget is allowed, so a week can come in under the calorie or protein
+    target; this says by how much, so the plan page can tell the person plainly."""
+    if not profile:
+        return None
+    t = daily_targets(profile)
+    kcal, protein = plan["avg_calories"] / t["calories"], plan["avg_protein_g"] / t["protein_g"]
+    if kcal >= 0.85 and protein >= 0.8:
+        return None
+    return {"calories": plan["avg_calories"], "calories_target": t["calories"], "calories_pct": round(kcal * 100),
+            "protein_g": plan["avg_protein_g"], "protein_target": t["protein_g"], "protein_pct": round(protein * 100)}
 
 
 def meal_key(day_idx, meal_type):
@@ -245,7 +264,7 @@ def parse_profile(form):
         "activity_level": activity,
         "allergies": unique(form.getlist("allergies")),
         "restrictions": [r for r in unique(form.getlist("restrictions")) if r in meals.DIETARY_RESTRICTIONS],
-        "weekly_budget_kes": number("weekly_budget_kes", "Weekly budget", 300, 1_000_000),
+        "weekly_budget_kes": number("weekly_budget_kes", "Weekly budget", 1, 1_000_000),
         "preferred_staples": [s for s in unique(form.getlist("preferred_staples")) if s in meals.KENYAN_STAPLES],
     }
     return profile, errors
@@ -455,9 +474,9 @@ def profile():
             flash("Profile saved.", "success")
             cheapest = meals.cheapest_week_cost(avoid_list(submitted), 1)
             if submitted["weekly_budget_kes"] < cheapest:
-                flash(f"Heads up: the cheapest week we can plan for one person costs KES {cheapest:,} at today's prices, "
-                      f"more than your KES {submitted['weekly_budget_kes']:,} budget. "
-                      f"You'll need a bigger budget on New plan.", "error")
+                flash(f"Heads up: a week of full meals for one person costs about KES {cheapest:,} at today's "
+                      f"prices. Your plans will stay within KES {submitted['weekly_budget_kes']:,}, so the meals "
+                      f"will be smaller, and each plan will show how far it falls short of what you need.", "info")
             if latest_plan_id() is None:
                 return redirect(url_for("generate_plan"))
             return redirect(url_for("dashboard"))
@@ -482,8 +501,8 @@ def parse_budget(form):
         budget = int(float(raw))
     except ValueError:
         return None, "The budget must be a number, like 2100."
-    if not 300 <= budget <= 1_000_000:
-        return None, "The budget must be between KES 300 and KES 1,000,000."
+    if not 1 <= budget <= 1_000_000:
+        return None, "The budget must be between KES 1 and KES 1,000,000."
     return budget, None
 
 
@@ -529,13 +548,6 @@ def generate_plan():
         budget, budget_error = parse_budget(request.form)
         start, date_error = parse_start_date(request.form)
         error = error or budget_error or date_error
-        if not error:
-            # Refuse up front rather than make a plan that goes over the budget.
-            cheapest = meals.cheapest_week_cost(avoid_list(profile), household)
-            if budget < cheapest:
-                error = (f"KES {budget:,} isn't enough for 7 days of meals for {people_label(household)} at today's "
-                         f"prices. The cheapest week we can plan costs KES {cheapest:,}. "
-                         f"Raise the budget or plan for fewer people.")
         if error:
             flash(error, "error")
             return render_template(
@@ -543,12 +555,15 @@ def generate_plan():
             ), 400
         notes = request.form.get("notes", "").strip()[:300]
         avoid = avoid_list(profile)
+        # Any budget is accepted. Below the cost of a normal week, Gemini is told to make
+        # smaller, cheaper meals, and the plan page says how far the week falls short.
+        tight = budget < meals.cheapest_week_cost(avoid, household)
         custom, wanted, summary, source = [], None, "", "builtin"
         try:
             # Gemini plans the week around this person; the app still checks every meal.
             custom, wanted, summary, dropped = ai.plan_with_gemini(
                 g.user["name"], profile, daily_targets(profile), household, budget, notes,
-                db.recent_meal_names(g.user["id"]), avoid)
+                db.recent_meal_names(g.user["id"]), avoid, tight=tight)
             source = "gemini"
             if dropped:
                 app.logger.info("Gemini plan: %d meals dropped by the safety checks", dropped)
@@ -559,13 +574,17 @@ def generate_plan():
                       "Try a new plan later for one made around you.", "info")
         # The same budget fit either way: Gemini's week is the starting point, and any slot
         # it left empty or that costs too much is filled from its other meals and the built-in ones.
-        slots, _ = meals.pick_week(random.randrange(1, 2**31), avoid, None, budget, household,
-                                   extra=custom, start_with=wanted)
+        slots, fits = meals.pick_week(random.randrange(1, 2**31), avoid, None, budget, household,
+                                      extra=custom, start_with=wanted)
         plan_id = db.create_plan(g.user["id"], start.isoformat(), household, budget, avoid, notes, slots,
                                  custom, summary, source)
         plan = load_plan(plan_id)
-        flash(f"Your 7-day plan for {people_label(household)} is ready: KES {plan['total_cost_kes']:,} "
-              f"of your KES {budget:,} budget.", "success")
+        if fits:
+            flash(f"Your 7-day plan for {people_label(household)} is ready: KES {plan['total_cost_kes']:,} "
+                  f"of your KES {budget:,} budget.", "success")
+        else:
+            flash(f"KES {budget:,} doesn't cover even the cheapest meals for {people_label(household)}, so this "
+                  f"plan costs KES {plan['total_cost_kes']:,}. It's the least we could plan.", "error")
         return redirect(url_for("view_plan", plan_id=plan_id))
     today = date.today()
     next_monday = date.fromordinal(today.toordinal() + (7 - today.weekday()) % 7)  # today if it's Monday
@@ -583,7 +602,8 @@ def view_plan(plan_id):
         abort(404)
     latest = latest_plan_id()
     eaten, spent = eaten_in(plan) if plan_id == latest else (set(), 0)
-    return render_template("plans/view.html", plan=plan, latest_plan_id=latest, eaten=eaten, spent=spent)
+    return render_template("plans/view.html", plan=plan, latest_plan_id=latest, eaten=eaten, spent=spent,
+                           short=shortfall(plan, current_profile()))
 
 
 def _latest_or_404(plan_id):

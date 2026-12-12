@@ -50,6 +50,16 @@
     </p>
   {% endif %}
 
+  {% if short %}
+    <p class="plan-alert plan-alert-soft" role="note">
+      <strong>This week falls short of what you need.</strong>
+      Each day gives about {{ "{:,}".format(short.calories) }} kcal and {{ short.protein_g }} g of protein a person
+      ({{ short.calories_pct }}% and {{ short.protein_pct }}% of your {{ "{:,}".format(short.calories_target) }} kcal and {{ short.protein_target }} g).
+      {% if plan.weekly_budget_kes < plan.total_cost_kes or plan.meal_count < 28 %}The budget is too small for full meals{% if plan.meal_count < 28 %}, so some snacks are left out{% endif %}. {% endif %}
+      A bigger budget, or planning for fewer people, would close the gap.
+    </p>
+  {% endif %}
+
   {# ---------- the week in numbers, same receipt style as the dashboard ---------- #}
   <section class="dash-ledger plan-ledger" aria-label="Plan summary">
     <div class="ledger-cell">
@@ -67,7 +77,7 @@
     <div class="ledger-cell">
       <span class="ledger-label">Average per day</span>
       <span class="ledger-value">{{ "{:,}".format(plan.avg_calories) }}<small> kcal</small></span>
-      <span class="ledger-sub">Four meals a day, seven days</span>
+      <span class="ledger-sub">{{ plan.meal_count }} meals across the week</span>
     </div>
   </section>
 

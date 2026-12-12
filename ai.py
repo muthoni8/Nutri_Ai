@@ -137,8 +137,17 @@ def response_schema(codes):
     }
 
 
-def build_prompt(user_name, profile, targets, people, budget, notes, last_meals, codes):
+def build_prompt(user_name, profile, targets, people, budget, notes, last_meals, codes, tight=False):
     per_person_day = budget / people / 7
+    money = ("- Keep the whole week within the budget. Prices are today's Kenyan retail prices; lean on the "
+             "cheapest foods if money is short.")
+    if tight:
+        money = (f"- Money is very tight: KES {budget:,} is less than a normal week of full meals costs for "
+                 f"{people} {'person' if people == 1 else 'people'}. Never go over it. Make every shilling count: "
+                 "the cheapest filling foods (maize flour, beans, ndengu, omena, sukuma, cabbage), smaller "
+                 "portions where needed, and leave out the Snack if that is what it takes. It is fine to fall "
+                 "short of the calorie target; the summary must say so honestly and name the cheapest way to "
+                 "get closer to it.")
     food_lines = "\n".join(f"- {code} (amount in {unit}): {desc}" for code, (unit, desc) in sorted(codes.items()))
     diets = ", ".join(profile["restrictions"]) or "none"
     allergies = ", ".join(profile["allergies"]) or "none"
@@ -158,9 +167,8 @@ About {user_name}, the person this plan is built around:
 
 Plan 7 days x 4 meals: Breakfast, Lunch, Supper and Snack (28 meals in all, one per day and type).
 Rules:
-- Use ONLY the foods below, in the units shown, with amounts for ONE person. Prices are today's
-  Kenyan retail prices; keep the whole week near or under the budget, leaning on the cheapest
-  foods if money is tight.
+- Use ONLY the foods below, in the units shown, with amounts for ONE person.
+{money}
 - Each day should come close to the calorie and protein targets. Give honest calories and macros per meal.
 - Familiar Kenyan dishes (ugali, githeri, ndengu, sukuma, uji, chapati and so on), with variety across the week.
 - Respect the diet: for diabetic-friendly, fewer refined starches and no added sugar beyond tea; for low salt, no salty snacks.
@@ -244,18 +252,20 @@ def clean_meals(data, avoid, codes):
     return meals, slots, dropped
 
 
-def plan_with_gemini(user_name, profile, targets, people, budget, notes, last_meals, avoid, call=None):
+def plan_with_gemini(user_name, profile, targets, people, budget, notes, last_meals, avoid,
+                     tight=False, call=None):
     """Ask Gemini for a personal week. Returns (meals, slots, summary, dropped).
 
-    `call` replaces the real API call in tests. Raises if there is no key or
-    the answer can't be used, so the caller can fall back to built-in meals.
+    tight says the budget is below what a normal week costs, so Gemini makes smaller,
+    cheaper meals. `call` replaces the real API call in tests. Raises if there is no
+    key or the answer can't be used, so the caller can fall back to built-in meals.
     """
     if call is None:
         if not api_key():
             raise RuntimeError("no GEMINI_API_KEY")
         call = call_gemini
     codes = ingredient_codes()
-    data = call(build_prompt(user_name, profile, targets, people, budget, notes, last_meals, codes),
+    data = call(build_prompt(user_name, profile, targets, people, budget, notes, last_meals, codes, tight),
                 response_schema(codes))
     meals, slots, dropped = clean_meals(data, avoid, codes)
     if len(slots) < 14:  # fewer than half the week usable: not worth keeping

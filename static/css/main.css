@@ -920,3 +920,6 @@ body.is-planning { overflow: hidden; }
   .planning-spinner, .planning-steps li.is-current::before { animation: none; }
   .planning-steps li { transition: none; }
 }
+
+/* A plan that falls short of the person's needs (small budget): a notice, not an error. */
+.plan-alert-soft { border-color: #f0d9b0; border-left-color: var(--amber-600); background: var(--amber-100); }

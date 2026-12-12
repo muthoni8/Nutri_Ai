@@ -3,9 +3,8 @@ planner that picks a week of meals within a budget.
 
 Meal costs are never typed in: they are worked out from the food prices
 (prices.FOODS, loaded from the database) each time they are needed, so a price
-change shows up straight away.
-TODO: once Gemini is in, its suggested meals can join (or replace) MEALS and
-go through the same allergy and budget checks.
+change shows up straight away. Meals Gemini makes for a plan join MEALS for
+that plan (the `extra` arguments) and go through the same allergy and budget checks.
 """
 import random
 from datetime import timedelta
@@ -159,7 +158,15 @@ def _fit_budget(picks, pools, budget, people, locked):
                 if best is None or m["cost_kes"] - step["cost_kes"] > best[0]:
                     best = (m["cost_kes"] - step["cost_kes"], di, mi, step)
         if best is None:
-            return False  # every meal is already the cheapest it can be
+            # Every meal is already the cheapest it can be. On a very small budget, go
+            # without snacks (the dearest first) before giving up; main meals always stay.
+            snacks = [(m["cost_kes"], di, mi) for di, meals in enumerate(picks) for mi, m in enumerate(meals)
+                      if m["type"] == "Snack" and (di, "Snack") not in locked]
+            if not snacks:
+                return False
+            _, di, mi = max(snacks)
+            del picks[di][mi]
+            continue
         _, di, mi, step = best
         picks[di][mi] = step
     return True
@@ -175,8 +182,9 @@ def pick_week(seed=None, avoid=(), keep=None, budget=2100, people=1, extra=(), s
     rules out are never used; if no safe meal is left for a slot, that slot is
     skipped rather than risk serving it. keep maps (day index, meal type) to a meal
     the user has already eaten: those stay as they are.
-    Returns ({(day index, meal type): meal name}, fits). If even the cheapest
-    meals cost more than the budget, the cheapest are used and fits is False.
+    Returns ({(day index, meal type): meal name}, fits). On a very small budget
+    snacks are left out; if even the cheapest main meals cost more than the budget,
+    those are used and fits is False.
     """
     rng = random.Random(seed if seed is not None else 0)
     pools = _safe_pools(avoid, extra)
