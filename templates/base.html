@@ -63,6 +63,7 @@
           </div>
           <a href="{{ url_for('generate_plan') }}" {% if ep == 'generate_plan' %}aria-current="page"{% endif %}>New plan</a>
           <a href="{{ url_for('plan_history') }}" {% if ep in ('plan_history', 'view_plan') %}aria-current="page"{% endif %}>My plans</a>
+          <a href="{{ url_for('quick_meal') }}" {% if ep == 'quick_meal' %}aria-current="page"{% endif %}>Quick meal</a>
           <a href="{{ url_for('profile') }}" {% if ep == 'profile' %}aria-current="page"{% endif %}>Profile</a>
           <a class="nav-muted" href="{{ url_for('logout') }}">Log out</a>
         {% else %}

@@ -95,8 +95,8 @@ def _line(code, amount):
     if f["unit"] == "piece":
         return f"{label} x{max(1, round(amount))}"
     if f["unit"] == "l":
-        return f"{label} {round(amount)}ml"
-    return f"{label} {round(amount)}g"
+        return f"{label} {max(1, round(amount))}ml"
+    return f"{label} {max(1, round(amount))}g"
 
 
 # Most a sensible serving could hold, per unit word, to catch mistakes like 2000 g of omena.
@@ -286,6 +286,114 @@ def plan_with_gemini(user_name, profile, targets, people, budget, notes, last_me
         raise ValueError(f"only {len(slots)} usable meals from Gemini")
     summary = " ".join(str(data.get("summary", "")).split())[:600]
     return meals, slots, summary, dropped
+
+
+class NoSafeMeal(Exception):
+    """Gemini kept suggesting a meal with something the person must avoid."""
+
+
+def quick_meal_schema(codes):
+    return {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Short everyday Kenyan name"},
+            "type": {"type": "string", "enum": MEAL_ORDER},
+            "ingredients": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "food": {"type": "string", "enum": sorted(codes)},
+                        "amount": {"type": "number", "description": "In the unit listed for that food, for ONE person"},
+                        "have": {"type": "boolean", "description": "True if they said they already have it at home"},
+                    },
+                    "required": ["food", "amount", "have"],
+                },
+            },
+            "extras": {"type": "array", "items": {"type": "string"},
+                       "description": "Things from their home list that are not on the food list, e.g. salt, dhania"},
+            "steps": {"type": "array", "items": {"type": "string"}, "description": "3 to 6 short cooking steps"},
+            "calories": {"type": "integer"},
+            "protein_g": {"type": "integer"},
+            "carbs_g": {"type": "integer"},
+            "fat_g": {"type": "integer"},
+            "note": {"type": "string", "description": "1 or 2 sentences to the person: why it suits them, or how to stretch it"},
+        },
+        "required": ["name", "type", "ingredients", "extras", "steps", "calories", "protein_g", "carbs_g", "fat_g", "note"],
+    }
+
+
+def _clean_quick(data, codes):
+    """Gemini's one meal in a shape the page can show. Raises ValueError if it can't be used."""
+    buy, have = [], []
+    for ing in data["ingredients"]:
+        code, amount = ing["food"], float(ing["amount"])
+        if code not in codes or not 0 < amount <= _MAX[codes[code][0]]:
+            raise ValueError(f"bad ingredient {code} {amount}")
+        (have if ing.get("have") else buy).append(_line(code, amount))
+    name = " ".join(str(data["name"]).split())[:60]
+    if not name or not (buy or have) or data["type"] not in MEAL_ORDER:
+        raise ValueError("empty meal")
+    return {
+        "name": name, "type": data["type"], "buy": buy, "have": have,
+        "extras": [" ".join(str(x).split())[:40] for x in data.get("extras", []) if str(x).strip()][:8],
+        "steps": [" ".join(str(s).split())[:300] for s in data.get("steps", []) if str(s).strip()][:8],
+        "note": _tidy(data.get("note", ""), 400),
+        **{k: max(0, min(int(data[k]), limit)) for k, limit in
+           (("calories", 2500), ("protein_g", 200), ("carbs_g", 400), ("fat_g", 150))},
+    }
+
+
+def quick_meal(user_name, profile, targets, budget, people, meal_type, have, avoid, call=None):
+    """One meal for the money someone has now, using what they have at home.
+
+    Returns the meal (see _clean_quick) with `shopping` (what to buy for everyone,
+    priced by the app) and `cost` (its total). If the meal holds something the person
+    must avoid, or costs more than `budget`, Gemini is asked once more, saying why.
+    Raises NoSafeMeal if the second meal still isn't safe, or another error if
+    Gemini can't be used. A meal still over budget is returned; the page says so.
+    """
+    codes = ingredient_codes()
+    per_person = budget / people
+    prompt = f"""You are a nutritionist helping someone in Kenya cook ONE meal with the money they have right now.
+
+{about_person(user_name, profile, targets)}
+
+The meal:
+- For {people} {'person' if people == 1 else 'people'}. They can spend at most KES {budget:,} on food to buy, about KES {per_person:.0f} a person.
+- Meal: {meal_type or 'whichever suits the money and the time of day best'}
+- What they say they already have at home (no need to buy; use what helps): {have or 'nothing said'}
+
+Rules:
+- Ingredients ONLY from the foods below, in the units shown, amounts for ONE person.
+  Set have=true for foods they already have at home, have=false for foods to buy.
+- The foods to buy must cost at most KES {budget:,} in total for all {people} at the prices shown.
+  If that isn't possible, make the most filling meal the money allows, with smaller amounts.
+- Never use a food they are allergic to or that their diet rules out, even if they have it at home.
+- extras: things from their home list that are NOT on the food list and the recipe uses (salt, spices, herbs).
+- Familiar Kenyan home cooking. Honest calories and macros for one person's serving.
+
+Foods you can use:
+{_food_lines(codes)}
+"""
+    feedback = ""
+    for attempt in range(2):
+        data = (call or call_gemini)(prompt + feedback, quick_meal_schema(codes))
+        meal = _clean_quick(data, codes)
+        shopping = prices.shopping_list([{"meals": [{"ingredients": meal["buy"]}]}], people)
+        cost = sum(i["est_cost_kes"] for i in shopping)
+        unsafe = is_unsafe({"name": meal["name"], "ingredients": meal["buy"] + meal["have"] + meal["extras"]}, avoid)
+        if unsafe:
+            feedback = (f"\n\nYour last answer, {meal['name']}, was rejected: it holds something they must avoid "
+                        f"({', '.join(avoid)}). Suggest a different meal without it.")
+        elif cost > budget:
+            feedback = (f"\n\nYour last answer, {meal['name']}, was rejected: the foods to buy cost KES {cost:,} "
+                        f"for {people}, more than KES {budget:,}. Use cheaper foods or smaller amounts.")
+        else:
+            break
+    if unsafe:
+        raise NoSafeMeal(meal["name"])
+    return {**meal, "shopping": shopping, "cost": cost, "fits": cost <= budget}
 
 
 def _tidy(text, limit=1200):

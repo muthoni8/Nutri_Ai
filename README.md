@@ -44,6 +44,7 @@ The plan is to use Flask, SQLite and the Google Gemini API, so I kept the fronte
 | `/plans/<id>` | `plans/view.html` | A full plan: breakfast, lunch, supper and a snack for each day, with cost, calories and macros. It also has a shopping list (your ticks are saved on your device) and a print-friendly view. |
 | `/plans/<id>/revise` | (form on `plans/view.html`) | "Change this plan in your own words": type a request such as "no fish this week" and Gemini replaces just the meals it needs to. Eaten meals never change, and allergies, diet and budget are checked again. Past requests and replies are listed under the box. |
 | `/plans` | `plans/history.html` | Your past plans |
+| `/quick-meal` | `quick_meal.html` | One meal for the money you have now: type an amount, how many people, which meal, and what's already in the kitchen. Gemini suggests a meal; the app prices what to buy, leaves out your allergens (asking Gemini again if needed), and shows the steps to cook it. |
 | `/prices` | `prices.html` | Every food's price and where it came from (open to everyone, no login needed) |
 
 ### The files

@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Quick meal{% endblock %}
+{% block body_class %}page-dash page-form{% endblock %}
+{% from "partials/ai_wait.html" import ai_wait %}
+{% macro kes(n) %}KES {{ "{:,}".format(n) }}{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Quick meal</h1>
+    <p class="muted">Say what you can spend and what's in the kitchen. NutriAI suggests one meal, with what to buy and how to cook it.</p>
+  </div>
+</div>
+
+<div class="grid-main-aside quick-grid">
+  <form method="post" class="card form" data-ai-form="wait-quick">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="field">
+      <label for="budget_kes">How much can you spend?</label>
+      <div class="input-unit input-unit-pre"><span>KES</span><input id="budget_kes" name="budget_kes" type="number" inputmode="numeric" min="1" step="1" required placeholder="e.g. 250" value="{{ form.get('budget_kes', '') }}"></div>
+    </div>
+
+    <div class="field">
+      <label for="people">For how many people?</label>
+      <input id="people" name="people" type="number" inputmode="numeric" min="1" max="30" step="1" required value="{{ form.get('people', '1') }}">
+    </div>
+
+    {% set chosen = form.get("meal_type", "") %}
+    <div class="field">
+      <span class="label" id="meal-type-label">Which meal?</span>
+      <div class="segmented" role="radiogroup" aria-labelledby="meal-type-label">
+        {% for value in [""] + meal_types %}
+          <label><input type="radio" name="meal_type" value="{{ value }}" {% if value == chosen %}checked{% endif %}><span>{{ value or "Any" }}</span></label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="have">What do you already have? <span class="muted">(optional)</span></label>
+      <textarea id="have" name="have" rows="2" maxlength="200" placeholder="e.g. rice, two eggs, onions, salt">{{ form.get('have', '') }}</textarea>
+      <p class="hint">These aren't counted in the cost. Your allergies and diet are left out either way.</p>
+    </div>
+
+    <button class="btn btn-lg btn-block" type="submit">
+      <span class="btn-label">Suggest a meal</span>
+      <span class="spinner" aria-hidden="true"></span>
+    </button>
+  </form>
+
+  {% if result %}
+    <article class="card quick-result" aria-labelledby="quick-name">
+      <p class="quick-kicker">{{ result.type }} for {{ "1 person" if people == 1 else people ~ " people" }}</p>
+      <h2 id="quick-name">{{ result.name }}</h2>
+      <p class="quick-cost {{ 'is-over' if not result.fits }}">
+        {% if result.shopping %}
+          <strong>{{ kes(result.cost) }}</strong> to buy{% if result.fits %}, within your {{ kes(budget) }}{% else %}: more than your {{ kes(budget) }}. It's the cheapest meal we could find{% endif %}.
+        {% else %}
+          <strong>Nothing to buy:</strong> it uses only what you have.
+        {% endif %}
+      </p>
+      <p class="quick-nums">Each serving: {{ result.calories }} kcal · protein {{ result.protein_g }}g · carbs {{ result.carbs_g }}g · fat {{ result.fat_g }}g</p>
+      {% if result.note %}<p class="quick-note">{{ result.note }}</p>{% endif %}
+
+      {% if result.shopping %}
+        <h3 class="subhead">To buy</h3>
+        <ul class="quick-list">
+          {% for it in result.shopping %}
+            <li><span>{{ it.item }}</span><span class="quick-qty">{{ it.quantity }}</span><span class="quick-kes">{{ kes(it.est_cost_kes) }}</span></li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      {% if result.have or result.extras %}
+        <h3 class="subhead">From your kitchen</h3>
+        <ul class="quick-list quick-have">
+          {% for line in result.have %}{% set food, amount = line | split_amount %}<li><span>{{ food }}</span><span class="quick-qty">{{ amount }}{% if people > 1 %} each{% endif %}</span></li>{% endfor %}
+          {% for x in result.extras %}<li><span>{{ x }}</span></li>{% endfor %}
+        </ul>
+      {% endif %}
+
+      {% if result.steps %}
+        <h3 class="subhead">How to cook it</h3>
+        <ol class="quick-steps">{% for s in result.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+      {% endif %}
+      <p class="hint">Prices are today's averages (<a href="{{ url_for('price_sources') }}">sources</a>). Amounts to buy are for everyone.</p>
+    </article>
+  {% else %}
+    <aside class="card quick-empty">
+      <h2>How it works</h2>
+      <ol class="quick-steps">
+        <li>Type the money you have, even a small amount.</li>
+        <li>Add what's already at home, if anything.</li>
+        <li>Get one meal made for you: what to buy, what it costs, and how to cook it.</li>
+      </ol>
+      <p class="hint">It uses your profile, so foods you're allergic to or don't eat are never suggested.</p>
+    </aside>
+  {% endif %}
+</div>
+
+{{ ai_wait("wait-quick", "Finding a meal", "Usually 10 to 30 seconds.",
+           [(0, "Reading what you have"), (3, "Choosing a meal for your money"), (12, "Checking allergens and prices")]) }}
+{% endblock %}

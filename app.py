@@ -500,9 +500,9 @@ def profile():
     ), (400 if request.method == "POST" else 200)
 
 
-def parse_budget(form):
-    """The week's budget from New plan. Returns (KES, error message or None)."""
-    raw = form.get("weekly_budget_kes", "").strip().replace(",", "")
+def parse_budget(form, field="weekly_budget_kes"):
+    """A budget in KES from a form (New plan, Quick meal). Returns (KES, error message or None)."""
+    raw = form.get(field, "").strip().replace(",", "")
     try:
         budget = int(float(raw))
     except ValueError:
@@ -692,6 +692,45 @@ def revise_plan(plan_id):
     flash("Your plan has been updated." if changed else "Nothing was changed. See the reply below.",
           "success" if changed else "info")
     return back
+
+
+@app.route("/quick-meal", methods=["GET", "POST"])
+@login_required
+def quick_meal():
+    """One meal for the money someone has now: "KES 250, I have rice and eggs"."""
+    if (setup := needs_setup()) is not None:
+        return setup
+    profile = current_profile()
+    result = None
+    if request.method == "GET":
+        latest = latest_plan_id()
+        form = {"people": str(db.get_plan(g.user["id"], latest)["people"]) if latest else "1", "meal_type": ""}
+        return render_template("quick_meal.html", form=form, result=None, meal_types=meals.MEAL_ORDER)
+    form = request.form
+    budget, error = parse_budget(form, "budget_kes")
+    try:
+        people = int(form.get("people", "1"))
+    except ValueError:
+        people = 0
+    if not error and not 1 <= people <= 30:
+        error = "The number of people must be from 1 to 30."
+    meal_type = form.get("meal_type", "")
+    meal_type = meal_type if meal_type in meals.MEAL_ORDER else ""
+    have = " ".join(form.get("have", "").split())[:200]
+    if not error:
+        try:
+            result = ai.quick_meal(g.user["name"], profile, daily_targets(profile), budget, people,
+                                   meal_type, have, avoid_list(profile))
+        except ai.NoSafeMeal as e:
+            app.logger.info("Quick meal: no safe meal (last tried %s)", e)
+            error = "We couldn't find a meal without the foods you avoid this time. Please try again."
+        except Exception as e:
+            app.logger.warning("Quick meal failed: %s", e)
+            error = gemini_unavailable_message()
+    if error:
+        flash(error, "error")
+    return render_template("quick_meal.html", form=form, result=result, budget=budget, people=people,
+                           meal_types=meals.MEAL_ORDER), (400 if error else 200)
 
 
 @app.route("/plans/<int:plan_id>/eaten", methods=["POST"])
