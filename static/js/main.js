@@ -208,11 +208,53 @@
       sync(false);
     }
 
+    // While the plan is made (30 to 60 seconds with Gemini), cover the page with a panel that
+    // walks through the steps and counts the seconds, so it's clear nothing has frozen.
+    const planning = $("[data-planning]");
+    const label = $(".btn-label", genBtn);
+    const status = $("[data-generate-status]");
+    const idleLabel = label.textContent, idleStatus = status.textContent;
+    let timer = 0;
+
+    function stopPlanning() {
+      clearInterval(timer);
+      genBtn.classList.remove("is-loading");
+      label.textContent = idleLabel;
+      status.textContent = idleStatus;
+      syncOnline(); // re-enables the button unless the device is offline
+      if (planning) planning.hidden = true;
+    }
+
     genForm.addEventListener("submit", () => {
       genBtn.disabled = true;
       genBtn.classList.add("is-loading");
-      $(".btn-label", genBtn).textContent = "Planning your week…";
-      $("[data-generate-status]").textContent = "Planning meals around you, within your budget and without your allergens…";
+      label.textContent = "Planning your week…";
+      status.textContent = "Planning meals around you, within your budget and without your allergens…";
+      if (!planning) return;
+      const steps = $$("[data-step]", planning);
+      const elapsed = $("[data-planning-elapsed]", planning);
+      const slow = $("[data-planning-slow]", planning);
+      const started = Date.now();
+      const tick = () => {
+        const s = Math.floor((Date.now() - started) / 1000);
+        elapsed.textContent = s;
+        // The current step is the last one whose start time has passed; earlier ones are done.
+        const current = steps.filter((li) => s >= +li.dataset.step).length - 1;
+        steps.forEach((li, i) => {
+          li.classList.toggle("is-done", i < current);
+          li.classList.toggle("is-current", i === current);
+        });
+        slow.hidden = s < 60;
+      };
+      planning.hidden = false;
+      document.body.classList.add("is-planning");
+      tick();
+      timer = setInterval(tick, 1000);
+    });
+
+    // Coming back with the browser's Back button can restore this page mid-"planning": reset it.
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) { document.body.classList.remove("is-planning"); stopPlanning(); }
     });
   }
 
