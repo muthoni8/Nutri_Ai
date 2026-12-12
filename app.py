@@ -198,6 +198,20 @@ def login_required(view):
     return wrapped
 
 
+def email_link(endpoint, **values):
+    """A full link for an email. Emails are opened on other devices, so a link to the
+    address this page was loaded from (often 127.0.0.1, this computer) won't work there.
+    NUTRIAI_PUBLIC_URL, e.g. https://nutriai.example.org, gives the address people use."""
+    base = (setting("NUTRIAI_PUBLIC_URL") or "").strip().rstrip("/")
+    if base:
+        return base + url_for(endpoint, **values)
+    link = url_for(endpoint, _external=True, **values)
+    if urlsplit(link).hostname in ("127.0.0.1", "localhost", "::1"):
+        app.logger.warning("Email link %s only works on this computer: set NUTRIAI_PUBLIC_URL to the "
+                           "address other people use to open NutriAI.", link)
+    return link
+
+
 def safe_next(target):
     """Only follow ?next= to a page on this site."""
     if target and target.startswith("/") and not target.startswith("//") and not urlsplit(target).netloc:
@@ -416,7 +430,7 @@ def login():
         # Tell the account's owner, so a log-in that wasn't them doesn't go unnoticed.
         mailer.send_login_alert(user["name"], user["email"], now_label(),
                                 request.remote_addr or "unknown", mailer.describe_device(request.user_agent.string),
-                                url_for("forgot_password", _external=True))
+                                email_link("forgot_password"))
         flash("Welcome back!", "success")
         return redirect(safe_next(request.args.get("next")) or url_for("dashboard"))
     return render_template("auth/login.html")
@@ -444,7 +458,7 @@ def register():
             flash("There's already an account with that email. Log in instead.", "error")
             return render_template("auth/register.html", name=name, email=email), 400
         log_in(user_id, db.user_by_id(user_id)["password_hash"])
-        mailer.send_welcome(name[:80], email, url_for("profile", _external=True))
+        mailer.send_welcome(name[:80], email, email_link("profile"))
         sent = f" We've sent a welcome email to {email}." if mailer.configured() else ""
         flash(f"Account created.{sent} Set up your health profile to get started.", "success")
         return redirect(url_for("profile"))
@@ -463,7 +477,7 @@ def forgot_password():
         user = db.user_by_email(email)
         if user is not None:
             mailer.send_password_reset(user["name"], user["email"],
-                                       url_for("reset_password", token=make_reset_token(user), _external=True))
+                                       email_link("reset_password", token=make_reset_token(user)))
         flash(f"If {email} has a NutriAI account, we've sent it a link to set a new password. "
               "It works for one hour. Check your spam folder if it doesn't arrive.", "success")
         return redirect(url_for("login"))
@@ -486,7 +500,7 @@ def reset_password(token):
         db.set_password(user["id"], password)
         log_in(user["id"], db.user_by_id(user["id"])["password_hash"])  # other devices are logged out
         mailer.send_password_changed(user["name"], user["email"], now_label(),
-                                     url_for("forgot_password", _external=True))
+                                     email_link("forgot_password"))
         flash("Your password has been changed and you're logged in. "
               "Any other device that was logged in has been logged out.", "success")
         return redirect(url_for("dashboard"))
@@ -511,7 +525,7 @@ def change_password():
         db.set_password(user["id"], password)
         log_in(user["id"], db.user_by_id(user["id"])["password_hash"])  # this device stays logged in
         mailer.send_password_changed(user["name"], user["email"], now_label(),
-                                     url_for("forgot_password", _external=True))
+                                     email_link("forgot_password"))
         flash("Password changed. Any other device that was logged in has been logged out.", "success")
         return redirect(url_for("profile"))
     return render_template("account_password.html")

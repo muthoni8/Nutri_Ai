@@ -115,6 +115,15 @@ def test_changing_the_password_logs_out_other_devices(client, outbox):
     assert client.get("/profile").status_code == 200
 
 
+def test_email_links_use_the_public_address(client, outbox, monkeypatch):
+    monkeypatch.setenv("NUTRIAI_PUBLIC_URL", "https://nutriai.example.org/")
+    client.post("/register", data={"name": "Trizah", "email": "trizah@example.com",
+                                   "password": "longpassword", "confirm_password": "longpassword"})
+    client.post("/forgot-password", data={"email": "trizah@example.com"})
+    assert "https://nutriai.example.org/profile" in outbox[0]["text"]
+    assert "https://nutriai.example.org/reset-password/" in outbox[1]["text"]
+
+
 def test_pages_need_a_log_in(client):
     for path in ("/dashboard", "/profile", "/plans", "/plans/new", "/quick-meal", "/assistant", "/account/password"):
         r = client.get(path)
