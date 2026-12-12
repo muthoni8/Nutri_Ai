@@ -2,33 +2,22 @@
 an alert on each log-in, a link to reset a forgotten password, and a notice when a
 password is changed.
 
-Sent through Resend (https://resend.com) if RESEND_API_KEY is set, otherwise through
-Gmail's SMTP server (or any other), in the background, so signing up or logging in
-never waits for the mail service. If neither is set up, each email is written to the
-app's log instead, so nothing breaks.
+Sent through Gmail's SMTP server (or any other) with the settings below, in the
+background, so signing up or logging in never waits for the mail server. If they
+aren't set, each email is written to the app's log instead, so nothing breaks.
 
 Settings (environment variables, or .env in the project folder):
-  Resend (used when RESEND_API_KEY is set)
-    RESEND_API_KEY  an API key from resend.com/api-keys (starts with re_)
-    MAIL_FROM       the sender, e.g. "NutriAI <noreply@your-domain.com>", on a domain
-                    verified in Resend. Defaults to Resend's test sender
-                    onboarding@resend.dev, which only delivers to your own Resend account.
-  SMTP, e.g. Gmail (used otherwise)
     MAIL_USERNAME   the Gmail address that sends, e.g. nutriai.app@gmail.com
     MAIL_PASSWORD   a Google "app password" for that account (not its normal password)
+    MAIL_FROM_NAME  optional; the sender's name, defaults to NutriAI
     MAIL_SERVER     optional; defaults to smtp.gmail.com
     MAIL_PORT       optional; defaults to 587 (STARTTLS)
-  Both
-    MAIL_FROM_NAME  optional; the sender's name, defaults to NutriAI
 """
 import html
-import json
 import logging
 import smtplib
 import ssl
 import threading
-import urllib.error
-import urllib.request
 from email.message import EmailMessage
 from email.utils import formataddr, parseaddr
 
@@ -36,48 +25,16 @@ from settings import setting
 
 log = logging.getLogger("nutriai.mail")
 TIMEOUT_S = 20
-RESEND_URL = "https://api.resend.com/emails"
-RESEND_TEST_SENDER = "onboarding@resend.dev"
-
-
-class MailError(Exception):
-    """The mail service refused a message; the text says why."""
-
-
-def provider():
-    """Which service sends: "resend", "smtp", or None if neither is set up."""
-    if setting("RESEND_API_KEY"):
-        return "resend"
-    if setting("MAIL_USERNAME") and setting("MAIL_PASSWORD"):
-        return "smtp"
-    return None
 
 
 def configured():
-    return provider() is not None
-
-
-def sender():
-    """The From address, as "Name <address>"."""
-    name = setting("MAIL_FROM_NAME", "NutriAI")
-    if provider() == "resend":
-        given = setting("MAIL_FROM", "")
-        if given:
-            shown, address = parseaddr(given)
-            return formataddr((shown or name, address))
-        return formataddr((name, RESEND_TEST_SENDER))
-    return formataddr((name, setting("MAIL_USERNAME", "nutriai@localhost")))
-
-
-def uses_resend_test_sender():
-    """True if Resend is sending from onboarding@resend.dev, which reaches only the account owner."""
-    return provider() == "resend" and parseaddr(sender())[1] == RESEND_TEST_SENDER
+    return bool(setting("MAIL_USERNAME") and setting("MAIL_PASSWORD"))
 
 
 def looks_like_normal_password():
     """True if sending through Gmail with a password that isn't shaped like an app password
     (16 lowercase letters). Gmail refuses a normal account password from apps."""
-    if provider() != "smtp" or "gmail.com" not in setting("MAIL_SERVER", "smtp.gmail.com"):
+    if "gmail.com" not in setting("MAIL_SERVER", "smtp.gmail.com"):
         return False
     p = (setting("MAIL_PASSWORD") or "").replace(" ", "")
     return not (len(p) == 16 and p.isalpha() and p.isascii())
@@ -85,49 +42,19 @@ def looks_like_normal_password():
 
 def build(to, subject, text, html_body):
     """One message, ready for deliver(). Raises ValueError for an address that can't be used."""
-    address = parseaddr(to)[1]
-    if "@" not in address or any(c in to for c in "\r\n"):
+    if "@" not in parseaddr(to)[1] or any(c in to for c in "\r\n"):
         raise ValueError(f"not an email address: {to!r}")
-    return {"from": sender(), "to": to, "subject": subject, "text": text, "html": html_body}
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = formataddr((setting("MAIL_FROM_NAME", "NutriAI"), setting("MAIL_USERNAME", "nutriai@localhost")))
+    msg["To"] = to
+    msg.set_content(text)
+    msg.add_alternative(html_body, subtype="html")
+    return msg
 
 
 def deliver(msg):
-    """Send one message now. Raises if the service refuses it."""
-    if provider() == "resend":
-        _deliver_resend(msg)
-    else:
-        _deliver_smtp(msg)
-
-
-def _deliver_resend(msg):
-    body = json.dumps({"from": msg["from"], "to": [msg["to"]], "subject": msg["subject"],
-                       "text": msg["text"], "html": msg["html"]}).encode()
-    request = urllib.request.Request(RESEND_URL, data=body, method="POST", headers={
-        "Authorization": "Bearer " + setting("RESEND_API_KEY").strip(),
-        "Content-Type": "application/json",
-        # Resend's firewall turns away Python's default User-Agent
-        "User-Agent": "NutriAI/1.0",
-    })
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
-            response.read()
-    except urllib.error.HTTPError as e:
-        try:
-            detail = json.loads(e.read().decode() or "{}").get("message", "")
-        except ValueError:
-            detail = ""
-        raise MailError(f"Resend refused the email ({e.code}): {detail or e.reason}") from None
-    except urllib.error.URLError as e:
-        raise MailError(f"Couldn't reach Resend: {e.reason}") from None
-
-
-def _deliver_smtp(msg):
-    email = EmailMessage()
-    email["Subject"] = msg["subject"]
-    email["From"] = msg["from"]
-    email["To"] = msg["to"]
-    email.set_content(msg["text"])
-    email.add_alternative(msg["html"], subtype="html")
+    """Send one message now. Raises if the server refuses it."""
     password = setting("MAIL_PASSWORD").replace(" ", "")  # Google shows app passwords in groups of four
     port = int(setting("MAIL_PORT", "587"))
     context = ssl.create_default_context()
@@ -139,18 +66,17 @@ def _deliver_smtp(msg):
         if port != 465:
             server.starttls(context=context)
         server.login(setting("MAIL_USERNAME"), password)
-        server.send_message(email)
+        server.send_message(msg)
 
 
 def send(to, subject, text, html_body):
     """Send in the background. Problems are logged, never shown to the person."""
     if not configured():
-        log.info("Email not sent (no RESEND_API_KEY or MAIL_USERNAME/MAIL_PASSWORD set). To %s: %s\n%s",
-                 to, subject, text)
+        log.info("Email not sent (no MAIL_USERNAME/MAIL_PASSWORD set). To %s: %s\n%s", to, subject, text)
         return None
     try:
         msg = build(to, subject, text, html_body)
-    except (ValueError, TypeError) as e:  # e.g. an address that can't be used
+    except (ValueError, TypeError) as e:  # e.g. an address the email library can't use
         log.warning("Email to %s not sent: %s", to, e)
         return None
 

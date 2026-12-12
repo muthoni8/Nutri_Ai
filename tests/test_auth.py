@@ -217,55 +217,5 @@ def test_mail_send_now_sends_without_a_thread(monkeypatch):
                         ("MAIL_SEND_NOW", "1")]:
         monkeypatch.setenv(name, value)
     assert mailer.send("a@example.com", "Hi", "text", "<p>html</p>") is None
-    assert [m["to"] for m in delivered] == ["a@example.com"]
+    assert [m["To"] for m in delivered] == ["a@example.com"]
 
-
-class FakeResponse:
-    def __init__(self, body=b'{"id": "abc"}'):
-        self.body = body
-
-    def read(self):
-        return self.body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
-def test_resend_is_used_when_its_key_is_set(monkeypatch):
-    import json
-    import urllib.request
-    import mailer
-    requests = []
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: requests.append(req) or FakeResponse())
-    monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
-    monkeypatch.setenv("MAIL_USERNAME", "sender@gmail.com")  # Resend wins over SMTP
-    monkeypatch.setenv("MAIL_PASSWORD", "abcdefghijklmnop")
-    monkeypatch.setenv("MAIL_FROM", "noreply@nutriai.example.org")
-    assert mailer.provider() == "resend"
-    mailer.deliver(mailer.build("a@example.com", "Hi", "text", "<p>html</p>"))
-    req = requests[0]
-    assert req.full_url == "https://api.resend.com/emails" and req.get_method() == "POST"
-    assert req.get_header("Authorization") == "Bearer re_test_key"
-    body = json.loads(req.data)
-    assert body["from"] == "NutriAI <noreply@nutriai.example.org>" and body["to"] == ["a@example.com"]
-    assert body["subject"] == "Hi" and body["text"] == "text" and body["html"] == "<p>html</p>"
-
-
-def test_resend_without_a_domain_uses_its_test_sender_and_explains_refusals(monkeypatch):
-    import io
-    import urllib.error
-    import urllib.request
-    import pytest
-    import mailer
-    monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
-    assert mailer.sender() == "NutriAI <onboarding@resend.dev>" and mailer.uses_resend_test_sender()
-
-    def refuse(req, timeout):
-        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(
-            b'{"message": "You can only send testing emails to your own email address."}'))
-    monkeypatch.setattr(urllib.request, "urlopen", refuse)
-    with pytest.raises(mailer.MailError, match="403.*own email address"):
-        mailer.deliver(mailer.build("someone@example.com", "Hi", "text", "<p>html</p>"))

@@ -81,26 +81,8 @@ def check_gemini_command():
 def send_test_email_command(address):
     """flask --app app send-test-email you@example.com : check the MAIL_ settings by sending one email."""
     if not mailer.configured():
-        print("PROBLEM  No RESEND_API_KEY, or MAIL_USERNAME and MAIL_PASSWORD, found. "
-              "Put them in .env (see .env.example).")
+        print("PROBLEM  No MAIL_USERNAME and MAIL_PASSWORD found. Put them in .env (see .env.example).")
         return
-    if mailer.provider() == "resend":
-        if mailer.uses_resend_test_sender():
-            print(f"NOTE  Sending from {mailer.RESEND_TEST_SENDER}, Resend's test sender: it only delivers to the "
-                  "email address of your Resend account. To reach anyone else, verify a domain at "
-                  "resend.com/domains and set MAIL_FROM to an address on it.")
-        msg = mailer.build(address, "NutriAI test email", "If you can read this, NutriAI can send email.",
-                           "<p>If you can read this, NutriAI can send email.</p>")
-        try:
-            mailer.deliver(msg)
-        except mailer.MailError as e:
-            print(f"PROBLEM  {e}")
-            return
-        print(f"OK  Resend accepted a test email to {address} from {msg['from']}.")
-        return
-    app_password_help = ("For Gmail, MAIL_PASSWORD must be an app password: 16 lowercase letters, shown as four "
-                         "groups of four (Google Account > Security > 2-Step Verification on > App passwords). "
-                         "The account's normal password won't work.")
     if mailer.looks_like_normal_password():
         print("WARNING  MAIL_PASSWORD doesn't look like a Gmail app password. " + app_password_help)
     msg = mailer.build(address, "NutriAI test email", "If you can read this, NutriAI can send email.",
