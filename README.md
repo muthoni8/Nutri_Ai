@@ -114,6 +114,7 @@ Running it on your own computer (`flask --app app run`) is fine for a demo. To p
    - `NUTRIAI_HTTPS=1` once the site is on https (the log-in cookie is then only sent over https, and email links start with https).
    - `NUTRIAI_BEHIND_PROXY=1` if the host puts a proxy in front of the app (PythonAnywhere, Render and nginx do). Log-in alerts then show the visitor's real IP, and email links use the public address.
    - `NUTRIAI_PUBLIC_URL`: the address people type to open NutriAI, such as `https://nutriai.example.org`. Links in emails (welcome, reset password) use it. Without it they point at whatever address the page was opened from, and if that's `127.0.0.1` the links only work on your own computer.
+   - `MAIL_SEND_NOW=1` on hosts that don't run background threads in web apps (PythonAnywhere). Emails are then sent while the page waits, which adds a second or two to signing up and logging in.
    - `GEMINI_API_KEY`, `MAIL_USERNAME` and `MAIL_PASSWORD`, as above.
 4. **Start it** with `gunicorn wsgi:app` (or `waitress-serve --listen=*:8000 wsgi:app`). On PythonAnywhere, point the WSGI file at `from app import app as application`. Never use `flask run --debug` online: the debugger lets anyone who can open the page run code.
 5. **Check it:** open the site, make an account (the welcome email should arrive), and make a plan. Run `flask --app app check-gemini` and `flask --app app send-test-email you@example.com` on the server.
