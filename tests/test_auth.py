@@ -128,3 +128,14 @@ def test_pages_need_a_log_in(client):
     for path in ("/dashboard", "/profile", "/plans", "/plans/new", "/quick-meal", "/assistant", "/account/password"):
         r = client.get(path)
         assert r.status_code == 302 and "/login" in r.headers["Location"], path
+
+
+def test_mail_send_now_sends_without_a_thread(monkeypatch):
+    import mailer
+    delivered = []
+    monkeypatch.setattr(mailer, "deliver", delivered.append)
+    for name, value in [("MAIL_USERNAME", "sender@gmail.com"), ("MAIL_PASSWORD", "abcdefghijklmnop"),
+                        ("MAIL_SEND_NOW", "1")]:
+        monkeypatch.setenv(name, value)
+    assert mailer.send("a@example.com", "Hi", "text", "<p>html</p>") is None
+    assert [m["To"] for m in delivered] == ["a@example.com"]

@@ -83,6 +83,11 @@ def send(to, subject, text, html_body):
         except Exception as e:
             log.warning("Email to %s failed: %s", to, e)
 
+    if setting("MAIL_SEND_NOW", "").strip().lower() in ("1", "true", "yes"):
+        # Hosts such as PythonAnywhere don't run background threads in web apps, so send
+        # while the page waits (a second or two).
+        run()
+        return None
     thread = threading.Thread(target=run, name="nutriai-mail", daemon=True)
     thread.start()
     return thread
