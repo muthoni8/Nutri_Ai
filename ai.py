@@ -22,11 +22,11 @@ Settings (environment variables, or a .env file in the project folder):
     GEMINI_MODEL     optional; defaults to gemini-3.8-flash
 """
 import json
-import os
 from datetime import timedelta
 
 import prices
 from meals import MEAL_ORDER, is_unsafe
+from settings import setting
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 TIMEOUT_MS = 90_000
@@ -45,24 +45,11 @@ for _alias, _key in prices.ALIASES.items():
 
 
 def api_key():
-    return os.environ.get("GEMINI_API_KEY") or _dotenv().get("GEMINI_API_KEY")
+    return setting("GEMINI_API_KEY")
 
 
 def model_name():
-    return os.environ.get("GEMINI_MODEL") or _dotenv().get("GEMINI_MODEL") or DEFAULT_MODEL
-
-
-def _dotenv():
-    """KEY=value lines from .env in the project folder (git ignores that file)."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-    values = {}
-    if os.path.exists(path):
-        for line in open(path, encoding="utf-8"):
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                values[k.strip()] = v.strip().strip('"').strip("'")
-    return values
+    return setting("GEMINI_MODEL", DEFAULT_MODEL)
 
 
 def _unit(food):

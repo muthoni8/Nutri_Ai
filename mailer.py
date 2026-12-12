@@ -1,0 +1,146 @@
+"""Emails NutriAI sends: a welcome when an account is made, and an alert on each log-in.
+
+Sent through Gmail's SMTP server (or any other) with the settings below, in the
+background, so signing up or logging in never waits for the mail server. If they
+aren't set, each email is written to the app's log instead, so nothing breaks.
+
+Settings (environment variables, or .env in the project folder):
+    MAIL_USERNAME   the Gmail address that sends, e.g. nutriai.app@gmail.com
+    MAIL_PASSWORD   a Google "app password" for that account (not its normal password)
+    MAIL_FROM_NAME  optional; the sender's name, defaults to NutriAI
+    MAIL_SERVER     optional; defaults to smtp.gmail.com
+    MAIL_PORT       optional; defaults to 587 (STARTTLS)
+"""
+import html
+import logging
+import smtplib
+import ssl
+import threading
+from email.message import EmailMessage
+from email.utils import formataddr
+
+from settings import setting
+
+log = logging.getLogger("nutriai.mail")
+TIMEOUT_S = 20
+
+
+def configured():
+    return bool(setting("MAIL_USERNAME") and setting("MAIL_PASSWORD"))
+
+
+def build(to, subject, text, html_body):
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = formataddr((setting("MAIL_FROM_NAME", "NutriAI"), setting("MAIL_USERNAME", "nutriai@localhost")))
+    msg["To"] = to
+    msg.set_content(text)
+    msg.add_alternative(html_body, subtype="html")
+    return msg
+
+
+def deliver(msg):
+    """Send one message now. Raises if the server refuses it."""
+    password = setting("MAIL_PASSWORD").replace(" ", "")  # Google shows app passwords in groups of four
+    port = int(setting("MAIL_PORT", "587"))
+    context = ssl.create_default_context()
+    if port == 465:
+        server = smtplib.SMTP_SSL(setting("MAIL_SERVER", "smtp.gmail.com"), port, timeout=TIMEOUT_S, context=context)
+    else:
+        server = smtplib.SMTP(setting("MAIL_SERVER", "smtp.gmail.com"), port, timeout=TIMEOUT_S)
+    with server:
+        if port != 465:
+            server.starttls(context=context)
+        server.login(setting("MAIL_USERNAME"), password)
+        server.send_message(msg)
+
+
+def send(to, subject, text, html_body):
+    """Send in the background. Problems are logged, never shown to the person."""
+    if not configured():
+        log.info("Email not sent (no MAIL_USERNAME/MAIL_PASSWORD set). To %s: %s\n%s", to, subject, text)
+        return None
+    try:
+        msg = build(to, subject, text, html_body)
+    except (ValueError, TypeError) as e:  # e.g. an address the email library can't use
+        log.warning("Email to %s not sent: %s", to, e)
+        return None
+
+    def run():
+        try:
+            deliver(msg)
+            log.info("Email sent to %s: %s", to, subject)
+        except Exception as e:
+            log.warning("Email to %s failed: %s", to, e)
+
+    thread = threading.Thread(target=run, name="nutriai-mail", daemon=True)
+    thread.start()
+    return thread
+
+
+# --------------------------------------------------------------------------- the emails
+def _page(title, paragraphs, button=None, small=None):
+    """A plain, light HTML email. `paragraphs` are already-escaped HTML strings; `small`
+    is a plain-text line in small print after the button."""
+    body = "".join(f'<p style="margin:0 0 14px">{p}</p>' for p in paragraphs)
+    if button:
+        label, url = button
+        body += (f'<p style="margin:22px 0"><a href="{html.escape(url)}" style="background:#4169e1;color:#fff;'
+                 f'padding:11px 20px;border-radius:8px;text-decoration:none;font-weight:600">{html.escape(label)}</a></p>')
+    if small:
+        body += f'<p style="margin:0;font-size:13px;color:#6b7385">{html.escape(small)}</p>'
+    return f"""<!DOCTYPE html><html><body style="margin:0;background:#f6f7fb;font-family:Segoe UI,Roboto,Arial,sans-serif;color:#1a1f2e">
+<div style="max-width:520px;margin:0 auto;padding:28px 20px">
+<p style="margin:0 0 18px;font-size:22px;font-weight:700;color:#2547b8">NutriAI</p>
+<div style="background:#fff;border:1px solid #dde2ec;border-radius:12px;padding:24px;font-size:15px;line-height:1.55">
+<h1 style="margin:0 0 14px;font-size:20px">{html.escape(title)}</h1>{body}</div>
+<p style="margin:16px 0 0;font-size:12px;color:#6b7385">You're getting this because this address was used for a NutriAI account.</p>
+</div></body></html>"""
+
+
+def send_welcome(name, email, profile_url):
+    first = name.split()[0] if name.split() else "there"
+    text = (f"Hi {first},\n\n"
+            "Welcome to NutriAI! Your account is ready.\n\n"
+            "Next, fill in your health profile (age, weight, allergies, diet and weekly food budget). "
+            "NutriAI then plans a week of affordable Kenyan meals around you, with a shopping list.\n\n"
+            f"Set up your profile: {profile_url}\n\n"
+            "If you didn't create this account, you can ignore this email.\n\n"
+            "NutriAI")
+    page = _page(f"Welcome, {first}!", [
+        "Your NutriAI account is ready.",
+        "Next, fill in your health profile: age, weight, allergies, diet and weekly food budget. "
+        "NutriAI then plans a week of affordable Kenyan meals around you, with a shopping list.",
+    ], ("Set up my profile", profile_url), "If you didn't create this account, you can ignore this email.")
+    return send(email, "Welcome to NutriAI", text, page)
+
+
+def send_login_alert(name, email, when, ip, device, login_url):
+    first = name.split()[0] if name.split() else "there"
+    text = (f"Hi {first},\n\n"
+            "Someone just logged in to your NutriAI account.\n\n"
+            f"When: {when}\nDevice: {device}\nIP address: {ip}\n\n"
+            "If this was you, there's nothing to do.\n"
+            "If it wasn't, someone else may know your password: reply to this email and tell us.\n\n"
+            "NutriAI")
+    details = (f"<strong>When:</strong> {html.escape(when)}<br><strong>Device:</strong> {html.escape(device)}"
+               f"<br><strong>IP address:</strong> {html.escape(ip)}")
+    page = _page("New log-in to your account", [
+        f"Hi {html.escape(first)}, someone just logged in to your NutriAI account.",
+        details,
+        "If this was you, there's nothing to do. If it wasn't, someone else may know your password: "
+        "reply to this email and tell us.",
+    ], ("Open NutriAI", login_url))
+    return send(email, "New log-in to your NutriAI account", text, page)
+
+
+def describe_device(user_agent):
+    """A short, readable description of a browser's User-Agent, e.g. "Chrome on Android"."""
+    ua = user_agent or ""
+    browser = next((name for key, name in (("Edg/", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser", "Samsung Internet"),
+                                           ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
+                    if key in ua), "A browser")
+    system = next((name for key, name in (("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"),
+                                          ("Windows", "Windows"), ("Mac OS", "Mac"), ("Linux", "Linux"))
+                   if key in ua), "an unknown device")
+    return f"{browser} on {system}"

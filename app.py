@@ -8,22 +8,26 @@ import os
 import random
 import re
 import secrets
+import smtplib
 import sqlite3
 from datetime import date, datetime
 from functools import wraps
 from urllib.parse import urlsplit
 
+import click
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.security import check_password_hash
 
 import ai
 import db
+import mailer
 import meals
 import prices
 from nutrition import daily_targets
 
 app = Flask(__name__)
+mailer.log = app.logger  # so emails sent (or not) show up in the app's log
 
 
 def load_secret_key():
@@ -57,6 +61,28 @@ def check_gemini_command():
     """flask --app app check-gemini : test the Gemini key with one tiny request."""
     ok, message = ai.check_connection()
     print(("OK  " if ok else "PROBLEM  ") + message)
+
+
+@app.cli.command("send-test-email")
+@click.argument("address")
+def send_test_email_command(address):
+    """flask --app app send-test-email you@example.com : check the MAIL_ settings by sending one email."""
+    if not mailer.configured():
+        print("PROBLEM  No MAIL_USERNAME and MAIL_PASSWORD found. Put them in .env (see .env.example).")
+        return
+    msg = mailer.build(address, "NutriAI test email", "If you can read this, NutriAI can send email.",
+                       "<p>If you can read this, NutriAI can send email.</p>")
+    try:
+        mailer.deliver(msg)
+    except smtplib.SMTPAuthenticationError as e:
+        print(f"PROBLEM  The mail server refused the username or password ({e.smtp_code}). For Gmail, "
+              "MAIL_PASSWORD must be an app password (Google Account > Security > App passwords), "
+              "which needs 2-Step Verification on.")
+        return
+    except Exception as e:
+        print(f"PROBLEM  Couldn't send: {e}")
+        return
+    print(f"OK  Sent a test email to {address} from {mailer.setting('MAIL_USERNAME')}.")
 
 
 @app.errorhandler(CSRFError)
@@ -313,6 +339,11 @@ def login():
             return render_template("auth/login.html", email=email), 400
         session.clear()  # a fresh session on log in
         session["user_id"] = user["id"]
+        # Tell the account's owner, so a log-in that wasn't them doesn't go unnoticed.
+        now = datetime.now()
+        mailer.send_login_alert(user["name"], user["email"], f"{now:%A} {now.day} {now:%B %Y} at {now:%H:%M}",
+                                request.remote_addr or "unknown", mailer.describe_device(request.user_agent.string),
+                                url_for("login", _external=True))
         flash("Welcome back!", "success")
         return redirect(safe_next(request.args.get("next")) or url_for("dashboard"))
     return render_template("auth/login.html")
@@ -344,7 +375,9 @@ def register():
             return render_template("auth/register.html", name=name, email=email), 400
         session.clear()
         session["user_id"] = user_id
-        flash("Account created. Set up your health profile to get started.", "success")
+        mailer.send_welcome(name[:80], email, url_for("profile", _external=True))
+        sent = f" We've sent a welcome email to {email}." if mailer.configured() else ""
+        flash(f"Account created.{sent} Set up your health profile to get started.", "success")
         return redirect(url_for("profile"))
     return render_template("auth/register.html")
 
