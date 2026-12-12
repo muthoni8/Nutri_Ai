@@ -18,6 +18,7 @@ import click
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
 
 import ai
@@ -26,6 +27,7 @@ import mailer
 import meals
 import prices
 from nutrition import daily_targets
+from settings import setting
 
 app = Flask(__name__)
 mailer.log = app.logger  # so emails sent (or not) show up in the app's log
@@ -38,7 +40,7 @@ def load_secret_key():
     is made once at random and kept in instance/secret_key, which git ignores,
     so it is never the same as anyone else's and never ends up on GitHub.
     """
-    key = os.environ.get("NUTRIAI_SECRET_KEY")
+    key = setting("NUTRIAI_SECRET_KEY")
     if key:
         return key
     path = os.path.join(app.instance_path, "secret_key")
@@ -52,6 +54,15 @@ def load_secret_key():
 
 
 app.config["SECRET_KEY"] = load_secret_key()
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+# Online, behind HTTPS (see "Putting it online" in the README):
+if setting("NUTRIAI_HTTPS") == "1":
+    app.config["SESSION_COOKIE_SECURE"] = True  # the log-in cookie is only sent over HTTPS
+    app.config["PREFERRED_URL_SCHEME"] = "https"  # links in emails start with https://
+if setting("NUTRIAI_BEHIND_PROXY") == "1":
+    # The host's proxy says what the real address, scheme and host were, so log-in alerts
+    # show the visitor's IP and email links point at the public address.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config["WTF_CSRF_TIME_LIMIT"] = None  # tokens last as long as the log-in, so a page left open still works
 csrf = CSRFProtect(app)  # every POST form must carry the hidden csrf_token field
 db.init_app(app)

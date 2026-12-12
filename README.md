@@ -58,6 +58,8 @@ app.py          the routes
 ai.py           everything asked of Gemini (plans, changes, quick meals, answers), and the checks on what it sends
 mailer.py       the welcome and log-in emails, sent through Gmail's SMTP server
 settings.py     reads settings from environment variables or .env
+wsgi.py         the entry point for a production server (gunicorn / waitress)
+tests/          pytest tests (fake Gemini, no real email, temporary database)
 nutrition.py    BMR and daily targets using Mifflin-St Jeor (main.js has the same maths for the live preview)
 db.py           the SQLite tables and every query (users, profiles, plans, plan_meals, eaten_meals, foods, ai_messages)
 meals.py        the meal list, the profile form's options, and the planner that keeps a week within budget
@@ -100,6 +102,22 @@ On the latest plan, people can also ask for changes in their own words. Gemini g
 Questions about a meal ("Ask about this meal") get a short plain-text answer from `ai.answer`. It knows the person's profile and that meal, stays on food, cooking, nutrition and budgets, never suggests their allergens, and points to a health worker for medical questions. The conversation is kept per meal (its topic includes the meal's name, so a shuffled-in meal starts fresh). The Ask NutriAI page uses the same answer function, with the person's current plan (each day with its date, so "tomorrow" means tomorrow) and the price list instead of one meal. It can't change the plan itself; it points people to the change box on the plan page. The menu has seven links once you're logged in, so it switches to the phone menu below 940px.
 
 **Allergies and diets** are checked against the foods actually in a meal, not just its words, so a fish allergy rules out omena, a wheat allergy rules out chapati and bread, and vegetarian and vegan rule out omena, milk and eggs.
+
+## Putting it online
+
+Running it on your own computer (`flask --app app run`) is fine for a demo. To put it on the internet:
+
+1. **Pick a host that runs Python and keeps files between restarts**, because SQLite keeps everything in `instance/nutriai.db`. PythonAnywhere is the simplest (it has a Flask setup page). A small VPS also works. On hosts whose disk is wiped on each deploy (Render's or Railway's free plans), the database would be lost unless you add a persistent disk.
+2. **Install:** `pip install -r requirements.txt`, plus a production server: `pip install gunicorn` on Linux, or `pip install waitress` on Windows.
+3. **Settings** (in the host's environment variables, or a `.env` file next to `app.py`):
+   - `NUTRIAI_SECRET_KEY`: a long random string. Make one with `python -c "import secrets; print(secrets.token_hex(32))"`. Keep it the same between restarts, or everyone gets logged out and reset links stop working.
+   - `NUTRIAI_HTTPS=1` once the site is on https (the log-in cookie is then only sent over https, and email links start with https).
+   - `NUTRIAI_BEHIND_PROXY=1` if the host puts a proxy in front of the app (PythonAnywhere, Render and nginx do). Log-in alerts then show the visitor's real IP, and email links use the public address.
+   - `GEMINI_API_KEY`, `MAIL_USERNAME` and `MAIL_PASSWORD`, as above.
+4. **Start it** with `gunicorn wsgi:app` (or `waitress-serve --listen=*:8000 wsgi:app`). On PythonAnywhere, point the WSGI file at `from app import app as application`. Never use `flask run --debug` online: the debugger lets anyone who can open the page run code.
+5. **Check it:** open the site, make an account (the welcome email should arrive), and make a plan. Run `flask --app app check-gemini` and `flask --app app send-test-email you@example.com` on the server.
+
+The free Gemini tier (about 20 requests a day) won't cover more than a few people using it, so turn on billing for real use.
 
 ## Photo and video credits
 
