@@ -10,6 +10,7 @@ import re
 import secrets
 import smtplib
 import sqlite3
+import time
 from datetime import date, datetime
 from functools import wraps
 from urllib.parse import urlsplit
@@ -80,7 +81,22 @@ def check_gemini_command():
 def send_test_email_command(address):
     """flask --app app send-test-email you@example.com : check the MAIL_ settings by sending one email."""
     if not mailer.configured():
-        print("PROBLEM  No MAIL_USERNAME and MAIL_PASSWORD found. Put them in .env (see .env.example).")
+        print("PROBLEM  No RESEND_API_KEY, or MAIL_USERNAME and MAIL_PASSWORD, found. "
+              "Put them in .env (see .env.example).")
+        return
+    if mailer.provider() == "resend":
+        if mailer.uses_resend_test_sender():
+            print(f"NOTE  Sending from {mailer.RESEND_TEST_SENDER}, Resend's test sender: it only delivers to the "
+                  "email address of your Resend account. To reach anyone else, verify a domain at "
+                  "resend.com/domains and set MAIL_FROM to an address on it.")
+        msg = mailer.build(address, "NutriAI test email", "If you can read this, NutriAI can send email.",
+                           "<p>If you can read this, NutriAI can send email.</p>")
+        try:
+            mailer.deliver(msg)
+        except mailer.MailError as e:
+            print(f"PROBLEM  {e}")
+            return
+        print(f"OK  Resend accepted a test email to {address} from {msg['from']}.")
         return
     app_password_help = ("For Gmail, MAIL_PASSWORD must be an app password: 16 lowercase letters, shown as four "
                          "groups of four (Google Account > Security > 2-Step Verification on > App passwords). "
@@ -135,7 +151,8 @@ def load_request_state():
             session.clear()
             flash("Your password was changed, so please log in again.", "info")
             user = None
-    g.user = {k: user[k] for k in ("id", "name", "email")} if user else None
+    g.user = {**{k: user[k] for k in ("id", "name", "email")}, "verified": bool(user["email_verified"])} \
+        if user else None
     if user is None:
         session.pop("user_id", None)  # the account is gone; log them out
 
@@ -182,6 +199,37 @@ def user_from_reset_token(token):
     return user
 
 
+VERIFY_MAX_AGE_S = 24 * 60 * 60  # a confirm-your-email link works for a day
+RESEND_WAIT_S = 60  # at most one new confirmation email a minute
+
+
+def _verify_serializer():
+    return URLSafeTimedSerializer(app.config["SECRET_KEY"], salt="nutriai-verify-email")
+
+
+def make_verify_token(user_id, email):
+    """A signed token for a confirm-your-email link. It names the address, so a link
+    sent to an old address stops working once the account's address is changed."""
+    return _verify_serializer().dumps({"id": user_id, "email": email.lower()})
+
+
+def user_from_verify_token(token):
+    """The user a confirmation link is for, or None if it's broken, expired or for an old address."""
+    try:
+        data = _verify_serializer().loads(token, max_age=VERIFY_MAX_AGE_S)
+        user = db.user_by_id(int(data["id"]))
+    except (BadSignature, KeyError, TypeError, ValueError):  # BadSignature includes expired links
+        return None
+    if user is None or user["email"].lower() != data.get("email"):
+        return None
+    return user
+
+
+def send_verification(user_id, name, email):
+    mailer.send_verification(name, email, email_link("verify_email", token=make_verify_token(user_id, email)))
+    session["verify_sent_at"] = time.time()
+
+
 def now_label():
     now = datetime.now()
     return f"{now:%A} {now.day} {now:%B %Y} at {now:%H:%M}"
@@ -193,6 +241,8 @@ def login_required(view):
         if g.user is None:
             flash("Please log in to continue.", "info")
             return redirect(url_for("login", next=request.path))
+        if not g.user["verified"]:
+            return redirect(url_for("verify_email_notice"))
         return view(*args, **kwargs)
 
     return wrapped
@@ -427,6 +477,9 @@ def login():
             flash("That email and password don't match an account.", "error")
             return render_template("auth/login.html", email=email), 400
         log_in(user["id"], user["password_hash"])
+        if not user["email_verified"]:
+            # Not confirmed yet: no alert to an address nobody has proved is theirs.
+            return redirect(url_for("verify_email_notice"))
         # Tell the account's owner, so a log-in that wasn't them doesn't go unnoticed.
         mailer.send_login_alert(user["name"], user["email"], now_label(),
                                 request.remote_addr or "unknown", mailer.describe_device(request.user_agent.string),
@@ -453,15 +506,20 @@ def register():
             for e in errors:
                 flash(e, "error")
             return render_template("auth/register.html", name=name, email=email), 400
-        user_id = db.create_user(name[:80], email, password)
+        # The address must be confirmed from an emailed link. Without any mail settings no
+        # link can be sent, so the account counts as confirmed (local use only).
+        mail_ready = mailer.configured()
+        user_id = db.create_user(name[:80], email, password, verified=not mail_ready)
         if user_id is None:
             flash("There's already an account with that email. Log in instead.", "error")
             return render_template("auth/register.html", name=name, email=email), 400
         log_in(user_id, db.user_by_id(user_id)["password_hash"])
-        mailer.send_welcome(name[:80], email, email_link("profile"))
-        sent = f" We've sent a welcome email to {email}." if mailer.configured() else ""
-        flash(f"Account created.{sent} Set up your health profile to get started.", "success")
-        return redirect(url_for("profile"))
+        if not mail_ready:
+            app.logger.warning("No mail settings: %s was not asked to confirm their email.", email)
+            flash("Account created. Set up your health profile to get started.", "success")
+            return redirect(url_for("profile"))
+        send_verification(user_id, name[:80], email)
+        return redirect(url_for("verify_email_notice"))
     return render_template("auth/register.html")
 
 
@@ -498,6 +556,7 @@ def reset_password(token):
                 flash(e, "error")
             return render_template("auth/reset.html", token=token), 400
         db.set_password(user["id"], password)
+        db.mark_email_verified(user["id"])  # the link reached them, so the address is theirs
         log_in(user["id"], db.user_by_id(user["id"])["password_hash"])  # other devices are logged out
         mailer.send_password_changed(user["name"], user["email"], now_label(),
                                      email_link("forgot_password"))
@@ -536,6 +595,68 @@ def logout():
     session.clear()
     flash("You have been logged out.", "info")
     return redirect(url_for("index"))
+
+
+# --------------------------------------------------------------------------- confirming the email address
+@app.route("/verify-email")
+def verify_email_notice():
+    """"Check your inbox": shown to a logged-in user whose address isn't confirmed yet."""
+    if g.user is None:
+        return redirect(url_for("login"))
+    if g.user["verified"]:
+        return redirect(url_for("dashboard"))
+    return render_template("auth/verify.html", email=g.user["email"])
+
+
+@app.route("/verify-email/resend", methods=["POST"])
+def resend_verification():
+    if g.user is None:
+        return redirect(url_for("login"))
+    if g.user["verified"]:
+        return redirect(url_for("dashboard"))
+    waited = time.time() - session.get("verify_sent_at", 0)
+    if waited < RESEND_WAIT_S:
+        flash(f"We've just sent one. You can ask again in {int(RESEND_WAIT_S - waited) + 1} seconds.", "info")
+    else:
+        send_verification(g.user["id"], g.user["name"], g.user["email"])
+        flash(f"We've sent a new link to {g.user['email']}.", "success")
+    return redirect(url_for("verify_email_notice"))
+
+
+@app.route("/verify-email/change", methods=["POST"])
+def change_unverified_email():
+    """Fix a mistyped address before it's confirmed, without making a new account."""
+    if g.user is None:
+        return redirect(url_for("login"))
+    if g.user["verified"]:
+        return redirect(url_for("dashboard"))
+    email = request.form.get("email", "").strip()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        flash("Enter a valid email address, like wanjiku@example.com.", "error")
+    elif email.lower() == g.user["email"].lower():
+        flash("That's the address we already have. Use \"Send it again\" if the email hasn't arrived.", "info")
+    elif not db.change_email(g.user["id"], email):
+        flash("There's already an account with that email.", "error")
+    else:
+        send_verification(g.user["id"], g.user["name"], email)
+        flash(f"Address changed. We've sent a new link to {email}.", "success")
+    return redirect(url_for("verify_email_notice"))
+
+
+@app.route("/verify-email/<token>")
+def verify_email(token):
+    user = user_from_verify_token(token)
+    if user is None:
+        flash("That link has expired or is no longer valid. Log in to get a new one.", "error")
+        return redirect(url_for("verify_email_notice") if g.user else url_for("login"))
+    if not user["email_verified"]:
+        db.mark_email_verified(user["id"])
+    if g.user is not None and g.user["id"] == user["id"]:
+        flash("Email confirmed. Set up your health profile to get started.", "success")
+        return redirect(url_for("profile"))
+    # Opened on another device or after logging out: the password is still needed to get in.
+    flash("Email confirmed. Log in to continue.", "success")
+    return redirect(url_for("login"))
 
 
 # --------------------------------------------------------------------------- app pages

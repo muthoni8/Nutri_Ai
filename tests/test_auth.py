@@ -9,13 +9,93 @@ def reset_link(email):
     return re.search(r"http://localhost(/reset-password/\S+)", email["text"]).group(1)
 
 
-def test_sign_up_logs_in_and_sends_a_welcome(client, outbox):
-    r = client.post("/register", data={"name": "Achieng Otieno", "email": "achieng@example.com",
-                                       "password": "longpassword", "confirm_password": "longpassword"})
-    assert r.status_code == 302 and r.headers["Location"] == "/profile"
-    assert [m["subject"] for m in outbox] == ["Welcome to NutriAI"]
+def verify_link(email):
+    return re.search(r"http://localhost(/verify-email/\S+)", email["text"]).group(1)
+
+
+def sign_up(client, email="achieng@example.com", name="Achieng Otieno"):
+    return client.post("/register", data={"name": name, "email": email,
+                                          "password": "longpassword", "confirm_password": "longpassword"})
+
+
+def test_sign_up_asks_to_confirm_the_email(client, outbox):
+    r = sign_up(client)
+    assert r.status_code == 302 and r.headers["Location"] == "/verify-email"
+    assert [m["subject"] for m in outbox] == ["Confirm your email for NutriAI"]
     assert outbox[0]["to"] == "achieng@example.com" and "Hi Achieng" in outbox[0]["text"]
-    assert client.get("/profile").status_code == 200  # logged in
+    assert "achieng@example.com" in text_of(client.get("/verify-email"))
+    for path in ("/profile", "/dashboard", "/plans/new"):  # nothing else until it's confirmed
+        r = client.get(path)
+        assert r.status_code == 302 and r.headers["Location"] == "/verify-email", path
+    r = client.get(verify_link(outbox[0]))
+    assert r.status_code == 302 and r.headers["Location"] == "/profile"
+    assert client.get("/profile").status_code == 200
+    assert client.get("/verify-email").headers["Location"] == "/dashboard"
+
+
+def test_an_unconfirmed_account_logs_in_to_the_reminder_without_an_alert(client, outbox):
+    sign_up(client)
+    client.get("/logout")
+    r = client.post("/login", data={"email": "achieng@example.com", "password": "longpassword"})
+    assert r.status_code == 302 and r.headers["Location"] == "/verify-email"
+    assert [m["subject"] for m in outbox] == ["Confirm your email for NutriAI"]  # no log-in alert
+
+
+def test_a_link_opened_on_another_device_confirms_then_asks_to_log_in(client, outbox):
+    sign_up(client)
+    phone = nutriai.app.test_client()
+    r = phone.get(verify_link(outbox[0]), follow_redirects=True)
+    assert "Email confirmed. Log in" in text_of(r)
+    assert phone.get("/profile").status_code == 302  # the link alone doesn't log anyone in
+    assert client.get("/profile").status_code == 200  # the device that signed up can carry on
+
+
+def test_broken_or_expired_confirmation_links_are_refused(client, outbox, monkeypatch):
+    sign_up(client)
+    link = verify_link(outbox[0])
+    assert "expired" in text_of(client.get(link[:-3] + "abc", follow_redirects=True))
+    monkeypatch.setattr(nutriai, "VERIFY_MAX_AGE_S", -1)  # as if a day had passed
+    assert "expired" in text_of(client.get(link, follow_redirects=True))
+    assert client.get("/profile").status_code == 302
+
+
+def test_sending_again_waits_a_minute(client, outbox, monkeypatch):
+    sign_up(client)
+    r = client.post("/verify-email/resend", follow_redirects=True)
+    assert "You can ask again in" in text_of(r) and len(outbox) == 1
+    monkeypatch.setattr(nutriai, "RESEND_WAIT_S", 0)
+    r = client.post("/verify-email/resend", follow_redirects=True)
+    assert "sent a new link" in text_of(r) and len(outbox) == 2
+
+
+def test_a_mistyped_address_can_be_changed_and_the_old_link_stops_working(client, outbox):
+    sign_up(client, "achieng@exmaple.com")
+    old = verify_link(outbox[0])
+    r = client.post("/verify-email/change", data={"email": DEMO["email"]}, follow_redirects=True)
+    assert "already an account" in text_of(r)
+    client.post("/verify-email/change", data={"email": "achieng@example.com"})
+    assert outbox[-1]["to"] == "achieng@example.com"
+    assert "expired" in text_of(client.get(old, follow_redirects=True))
+    assert client.get(verify_link(outbox[-1])).headers["Location"] == "/profile"
+
+
+def test_a_password_reset_also_confirms_the_email(client, outbox):
+    sign_up(client)
+    client.get("/logout")
+    client.post("/forgot-password", data={"email": "achieng@example.com"})
+    client.post(reset_link(outbox[-1]), data={"password": "brand-new-pass", "confirm_password": "brand-new-pass"})
+    assert client.get("/profile").status_code == 200
+
+
+def test_accounts_from_before_confirmation_existed_count_as_confirmed():
+    import db
+    with nutriai.app.app_context():
+        conn = db.get_db()
+        conn.execute("ALTER TABLE users DROP COLUMN email_verified")
+        conn.execute("INSERT INTO users (name, email, password_hash) VALUES ('Old', 'old@example.com', 'x')")
+        db.setup()
+        row = conn.execute("SELECT email_verified FROM users WHERE email = 'old@example.com'").fetchone()
+        assert row["email_verified"] == 1
 
 
 def test_sign_up_without_mail_settings_still_works(client):
@@ -117,10 +197,9 @@ def test_changing_the_password_logs_out_other_devices(client, outbox):
 
 def test_email_links_use_the_public_address(client, outbox, monkeypatch):
     monkeypatch.setenv("NUTRIAI_PUBLIC_URL", "https://nutriai.example.org/")
-    client.post("/register", data={"name": "Trizah", "email": "trizah@example.com",
-                                   "password": "longpassword", "confirm_password": "longpassword"})
+    sign_up(client, "trizah@example.com", "Trizah")
     client.post("/forgot-password", data={"email": "trizah@example.com"})
-    assert "https://nutriai.example.org/profile" in outbox[0]["text"]
+    assert "https://nutriai.example.org/verify-email/" in outbox[0]["text"]
     assert "https://nutriai.example.org/reset-password/" in outbox[1]["text"]
 
 
@@ -138,4 +217,55 @@ def test_mail_send_now_sends_without_a_thread(monkeypatch):
                         ("MAIL_SEND_NOW", "1")]:
         monkeypatch.setenv(name, value)
     assert mailer.send("a@example.com", "Hi", "text", "<p>html</p>") is None
-    assert [m["To"] for m in delivered] == ["a@example.com"]
+    assert [m["to"] for m in delivered] == ["a@example.com"]
+
+
+class FakeResponse:
+    def __init__(self, body=b'{"id": "abc"}'):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_resend_is_used_when_its_key_is_set(monkeypatch):
+    import json
+    import urllib.request
+    import mailer
+    requests = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: requests.append(req) or FakeResponse())
+    monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
+    monkeypatch.setenv("MAIL_USERNAME", "sender@gmail.com")  # Resend wins over SMTP
+    monkeypatch.setenv("MAIL_PASSWORD", "abcdefghijklmnop")
+    monkeypatch.setenv("MAIL_FROM", "noreply@nutriai.example.org")
+    assert mailer.provider() == "resend"
+    mailer.deliver(mailer.build("a@example.com", "Hi", "text", "<p>html</p>"))
+    req = requests[0]
+    assert req.full_url == "https://api.resend.com/emails" and req.get_method() == "POST"
+    assert req.get_header("Authorization") == "Bearer re_test_key"
+    body = json.loads(req.data)
+    assert body["from"] == "NutriAI <noreply@nutriai.example.org>" and body["to"] == ["a@example.com"]
+    assert body["subject"] == "Hi" and body["text"] == "text" and body["html"] == "<p>html</p>"
+
+
+def test_resend_without_a_domain_uses_its_test_sender_and_explains_refusals(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    import pytest
+    import mailer
+    monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
+    assert mailer.sender() == "NutriAI <onboarding@resend.dev>" and mailer.uses_resend_test_sender()
+
+    def refuse(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(
+            b'{"message": "You can only send testing emails to your own email address."}'))
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with pytest.raises(mailer.MailError, match="403.*own email address"):
+        mailer.deliver(mailer.build("someone@example.com", "Hi", "text", "<p>html</p>"))

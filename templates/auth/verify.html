@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Confirm your email{% endblock %}
+{% block body_class %}page-auth{% endblock %}
+{# Messages are shown inside the form column instead of above the page #}
+{% block flashes %}{% endblock %}
+
+{% block content %}
+<div class="auth-split">
+  <section class="auth-form-side">
+    <div class="auth">
+      {% include "partials/flashes.html" %}
+      <h1>Check your inbox</h1>
+      <p class="muted">We've sent a link to <strong>{{ email }}</strong>. Open it to confirm your email address and finish making your account. It works for 24 hours.</p>
+      <p class="muted">Can't find it? Look in your spam or promotions folder.</p>
+
+      <form method="post" action="{{ url_for('resend_verification') }}" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-block" type="submit">Send it again</button>
+      </form>
+
+      <details class="verify-change">
+        <summary>Wrong address?</summary>
+        <form method="post" action="{{ url_for('change_unverified_email') }}" class="form" novalidate data-validate>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="field">
+            <label for="email">Your email</label>
+            <input id="email" name="email" type="email" autocomplete="email" required>
+          </div>
+          <button class="btn btn-ghost btn-block" type="submit">Use this address</button>
+        </form>
+      </details>
+
+      <p class="auth-switch"><a href="{{ url_for('logout') }}">Log out</a></p>
+    </div>
+  </section>
+
+  {% include "partials/auth_media.html" %}
+</div>
+{% endblock %}

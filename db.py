@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS users (
     name          TEXT NOT NULL,
     email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
+    email_verified INTEGER NOT NULL DEFAULT 0,      -- 1 once the address is confirmed from an emailed link
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -158,6 +159,9 @@ def setup():
     for column, sql in (("summary", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT 'builtin'")):
         if column not in have:
             db.execute(f"ALTER TABLE plans ADD COLUMN {column} {sql}")
+    if "email_verified" not in {r["name"] for r in db.execute("PRAGMA table_info(users)")}:
+        # Accounts made before email confirmation existed count as confirmed.
+        db.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
     if db.execute("SELECT COUNT(*) FROM foods").fetchone()[0] == 0:
         save_foods(prices.SEED_FOODS)
     if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
@@ -199,11 +203,12 @@ def load_foods():
 
 
 # --------------------------------------------------------------------------- users and profiles
-def create_user(name, email, password):
+def create_user(name, email, password, verified=False):
     """Returns the new user's id, or None if the email is already registered."""
     try:
-        cur = get_db().execute("INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
-                               (name, email, generate_password_hash(password)))
+        cur = get_db().execute(
+            "INSERT INTO users (name, email, password_hash, email_verified) VALUES (?, ?, ?, ?)",
+            (name, email, generate_password_hash(password), int(verified)))
     except sqlite3.IntegrityError:
         return None
     get_db().commit()
@@ -215,7 +220,23 @@ def user_by_email(email):
 
 
 def user_by_id(user_id):
-    return get_db().execute("SELECT id, name, email, password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+    return get_db().execute("SELECT id, name, email, password_hash, email_verified FROM users WHERE id = ?",
+                            (user_id,)).fetchone()
+
+
+def mark_email_verified(user_id):
+    get_db().execute("UPDATE users SET email_verified = 1 WHERE id = ?", (user_id,))
+    get_db().commit()
+
+
+def change_email(user_id, email):
+    """Give an account a new, unconfirmed address. Returns False if another account has it."""
+    try:
+        get_db().execute("UPDATE users SET email = ?, email_verified = 0 WHERE id = ?", (email, user_id))
+    except sqlite3.IntegrityError:
+        return False
+    get_db().commit()
+    return True
 
 
 def password_stamp(password_hash):
@@ -395,7 +416,7 @@ def seed_demo():
     """A ready-made account to look around with: demo@nutriai.test / demo1234."""
     import meals  # here, so db.py can load without the meal list
     prices.use_foods(load_foods())
-    user_id = create_user("Wanjiku", DEMO_EMAIL, DEMO_PASSWORD)
+    user_id = create_user("Wanjiku", DEMO_EMAIL, DEMO_PASSWORD, verified=True)
     profile = meals.SAMPLE_PROFILE
     save_profile(user_id, profile)
     today = date.today()
