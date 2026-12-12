@@ -97,6 +97,6 @@
   {% endif %}
 </div>
 
-{{ ai_wait("wait-quick", "Finding a meal", "Usually 10 to 30 seconds.",
-           [(0, "Reading what you have"), (3, "Choosing a meal for your money"), (12, "Checking allergens and prices")]) }}
+{{ ai_wait("wait-quick", "Finding a meal", "Usually 20 to 40 seconds. Please keep this page open.",
+           [(0, "Reading what you have"), (3, "Choosing a meal for your money"), (25, "Checking allergens and prices")]) }}
 {% endblock %}

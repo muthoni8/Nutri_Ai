@@ -610,7 +610,9 @@ def view_plan(plan_id):
     eaten, spent = eaten_in(plan) if plan_id == latest else (set(), 0)
     return render_template("plans/view.html", plan=plan, latest_plan_id=latest, eaten=eaten, spent=spent,
                            short=shortfall(plan, current_profile()),
-                           changes=db.messages(g.user["id"], f"plan:{plan_id}", 10))
+                           changes=db.messages(g.user["id"], f"plan:{plan_id}", 10),
+                           meal_threads=db.messages_by_topic(g.user["id"], f"meal:{plan_id}:"),
+                           asked=request.args.get("asked", ""), meal_topic=meal_topic)
 
 
 def _latest_or_404(plan_id):
@@ -691,6 +693,42 @@ def revise_plan(plan_id):
     db.add_messages(g.user["id"], f"plan:{plan_id}", ("user", wish), ("ai", answer))
     flash("Your plan has been updated." if changed else "Nothing was changed. See the reply below.",
           "success" if changed else "info")
+    return back
+
+
+def meal_topic(plan_id, day_idx, meal):
+    """The conversation about one meal. It includes the meal's name, so questions about a
+    meal that has since been shuffled away don't show up under the new one."""
+    return f"meal:{plan_id}:{day_idx}:{meal['type']}:{meal['name']}"
+
+
+@app.route("/plans/<int:plan_id>/ask", methods=["POST"])
+@login_required
+def ask_about_meal(plan_id):
+    """A question about one meal of a plan: how to cook it, what to swap it for..."""
+    plan = load_plan(plan_id)
+    if plan is None:
+        abort(404)
+    try:
+        day_idx = int(request.form.get("day", ""))
+        meal = next(m for m in plan["days"][day_idx]["meals"] if m["type"] == request.form.get("meal"))
+    except (ValueError, IndexError, StopIteration):
+        abort(404)
+    question = " ".join((request.form.get("question") or request.form.get("question_text") or "").split())[:300]
+    back = redirect(url_for("view_plan", plan_id=plan_id, asked=f"{day_idx}:{meal['type']}") + f"#panel-{day_idx + 1}")
+    if not question:
+        flash("Type a question about the meal, or pick one of the ready-made ones.", "error")
+        return back
+    profile = current_profile()
+    topic = meal_topic(plan_id, day_idx, meal)
+    try:
+        reply = ai.answer(g.user["name"], profile, daily_targets(profile), question,
+                          db.messages(g.user["id"], topic, 8), ai.meal_context(plan, day_idx, meal))
+    except Exception as e:
+        app.logger.warning("Meal question failed: %s", e)
+        flash(gemini_unavailable_message(), "error")
+        return back
+    db.add_messages(g.user["id"], topic, ("user", question), ("ai", reply or "Sorry, I don't have an answer for that."))
     return back
 
 

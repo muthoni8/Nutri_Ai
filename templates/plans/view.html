@@ -96,6 +96,8 @@
                [(0, "Reading your request"), (4, "Choosing new meals"), (25, "Checking allergens, diet and budget")]) }}
   {% endif %}
 
+  {{ ai_wait("wait-ask", "Asking NutriAI", "Usually 20 to 40 seconds. Please keep this page open.") }}
+
   {# ---------- the week in numbers, same receipt style as the dashboard ---------- #}
   <section class="dash-ledger plan-ledger" aria-label="Plan summary">
     <div class="ledger-cell">
@@ -164,6 +166,26 @@
                       <li><span>{{ food }}</span>{% if amount %}<span class="ing-amt">{{ amount }}</span>{% endif %}</li>
                     {% endfor %}
                   </ul>
+                  {% set thread = meal_threads.get(meal_topic(plan.id, di, m), []) %}
+                  <details class="meal-ask no-print" {% if asked == di ~ ":" ~ m.type %}open{% endif %}>
+                    <summary>Ask about this meal{% if thread %} <span class="meal-ask-count">{{ thread | length // 2 }}</span>{% endif %}</summary>
+                    {% if thread %}{% include "partials/ai_thread.html" %}{% endif %}
+                    <form method="post" action="{{ url_for('ask_about_meal', plan_id=plan.id) }}" class="meal-ask-form" data-ai-form="wait-ask">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <input type="hidden" name="day" value="{{ di }}">
+                      <input type="hidden" name="meal" value="{{ m.type }}">
+                      <div class="ai-chips">
+                        {% for q in ["How do I cook it?", "What can I swap it for?", "Why is it in my plan?"] %}
+                          <button type="submit" class="chip-btn" name="question" value="{{ q }}">{{ q }}</button>
+                        {% endfor %}
+                      </div>
+                      <div class="meal-ask-own">
+                        <label for="q-{{ di }}-{{ loop.index }}" class="visually-hidden">Your question about {{ m.name }}</label>
+                        <input id="q-{{ di }}-{{ loop.index }}" name="question_text" type="text" maxlength="300" placeholder="Or type your own question">
+                        <button type="submit" class="btn btn-sm">Ask</button>
+                      </div>
+                    </form>
+                  </details>
                 </div>
                 <div class="plan-meal-side">
                   <dl class="plan-meal-nums">

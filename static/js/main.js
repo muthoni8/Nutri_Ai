@@ -227,12 +227,14 @@
     syncOnline(); // keeps New plan's button off while the device is offline
   }
   $$("form[data-ai-form]").forEach((form) => {
-    form.addEventListener("submit", () => {
+    form.addEventListener("submit", (e) => {
       const panel = document.getElementById(form.dataset.aiForm);
-      const btn = $('button[type="submit"]', form);
+      const btn = e.submitter || $('button[type="submit"]', form);
       const label = btn && $(".btn-label", btn);
       const idle = label ? label.textContent : "";
-      if (btn) { btn.disabled = true; btn.classList.add("is-loading"); }
+      // Disabled only after this event: the browser leaves a disabled button's name/value
+      // (a ready-made question) out of what it sends.
+      if (btn) { btn.classList.add("is-loading"); setTimeout(() => { btn.disabled = true; }); }
       if (label) label.textContent = "Working…";
       if (!panel) return;
       waiting.push({ panel, btn, label, idle });

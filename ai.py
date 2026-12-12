@@ -396,6 +396,62 @@ Foods you can use:
     return {**meal, "shopping": shopping, "cost": cost, "fits": cost <= budget}
 
 
+def _plain(text):
+    """Gemini's answer as plain text: no markdown bold or headings, lists as "- " lines."""
+    lines = []
+    for line in str(text).replace("\r", "").split("\n"):
+        line = line.replace("**", "").replace("__", "").rstrip()
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            line = stripped.lstrip("#").strip()
+        elif stripped.startswith(("* ", "• ")):
+            line = "- " + stripped[2:]
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+
+def answer(user_name, profile, targets, question, history, context, call=None):
+    """A short, plain-text answer from NutriAI's assistant.
+
+    history: earlier messages in this conversation ({"role", "text"}, oldest first).
+    context: what the question is about (one meal, or the person's current plan).
+    Raises if Gemini can't be used.
+    """
+    past = "\n".join(f"{'Them' if m['role'] == 'user' else 'You'}: {m['text']}" for m in history[-8:])
+    prompt = f"""You are NutriAI's assistant: a friendly nutritionist for people in Kenya feeding themselves and their families on a small budget.
+
+{about_person(user_name, profile, targets)}
+
+{context}
+
+Conversation so far:
+{past or '(none)'}
+
+Their new message, in their own words:
+\"\"\"{question}\"\"\"
+
+How to answer:
+- Short and practical: at most about 150 words, in plain sentences or a short list of lines starting with "- ". No headings, no bold.
+- Stay on food, cooking, nutrition, food budgets and their plan. For anything else, say kindly that you can only help with food and meals.
+- Never suggest a food they are allergic to or that their diet rules out.
+- You can't change their plan from here. If they want it changed, tell them to use "Change this plan in your own words" on the plan page.
+- You are not a doctor. For illness, pregnancy, medicines or big weight changes, give general food advice and suggest they see a health worker.
+- Use Kenyan foods and KES. Speak to {user_name} directly.
+"""
+    return _plain((call or call_gemini)(prompt, None, temperature=0.6))[:2000]
+
+
+def meal_context(plan, day_idx, meal):
+    """What a question about one meal of a plan is about."""
+    people = plan["people"]
+    per_person = round(meal["cost_kes"] / people) if people else meal["cost_kes"]
+    return f"""The question is about one meal in their plan:
+- {plan['days'][day_idx]['day']} {meal['type'].lower()}: {meal['name']}
+- Ingredients for one person: {', '.join(meal['ingredients'])}
+- Per person: {meal['calories']} kcal, protein {meal['protein_g']} g, carbs {meal['carbs_g']} g, fat {meal['fat_g']} g; costs about KES {per_person} a person
+- The plan is for {people} {'person' if people == 1 else 'people'}, with a weekly budget of KES {plan['weekly_budget_kes']:,}."""
+
+
 def _tidy(text, limit=1200):
     """Gemini's words, trimmed, with blank lines kept as paragraph breaks."""
     paras = [" ".join(p.split()) for p in str(text).replace("\r", "").split("\n\n")]

@@ -967,3 +967,12 @@ body.is-planning { overflow: hidden; }
 .quick-steps li { padding-left: .2rem; line-height: 1.5; }
 .quick-empty h2 { margin-top: 0; font-family: var(--serif); font-size: 1.1rem; }
 @media (min-width: 860px) { .quick-grid { grid-template-columns: 340px minmax(0, 1fr); } }
+
+/* ---------- "Ask about this meal" under each meal on a plan ---------- */
+.meal-ask { margin-top: .7rem; border-top: 1px dashed var(--rule); padding-top: .55rem; }
+.meal-ask summary { cursor: pointer; font-size: .85rem; font-weight: 600; color: var(--brand-700); }
+.meal-ask-count { display: inline-block; min-width: 1.3rem; padding: 0 .35rem; border-radius: 999px; background: var(--brand-100); font-size: .72rem; text-align: center; }
+.meal-ask .ai-thread { margin-top: .6rem; }
+.meal-ask .ai-chips { margin-top: .6rem; }
+.meal-ask-own { display: flex; gap: .4rem; margin-top: .5rem; }
+.meal-ask-own input { flex: 1; min-width: 0; font: inherit; font-size: .9rem; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
