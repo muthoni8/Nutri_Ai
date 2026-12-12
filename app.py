@@ -576,8 +576,8 @@ def generate_plan():
         except Exception as e:  # no key, network, quota, a bad answer: fall back to built-in meals
             if ai.api_key():
                 app.logger.warning("Gemini plan failed, using built-in meals: %s", e)
-                flash("We couldn't reach the meal planner just now, so this week uses our standard meals. "
-                      "Try a new plan later for one made around you.", "info")
+                flash(gemini_unavailable_message(e) + " This week uses our standard meals; make a new plan "
+                      "later for one made around you.", "info")
         # The same budget fit either way: Gemini's week is the starting point, and any slot
         # it left empty or that costs too much is filled from its other meals and the built-in ones.
         slots, fits = meals.pick_week(random.randrange(1, 2**31), avoid, None, budget, household,
@@ -643,9 +643,21 @@ def shuffle_plan(plan_id):
     return redirect(url_for("view_plan", plan_id=plan_id))
 
 
-def gemini_unavailable_message():
+def gemini_unavailable_message(error=None):
+    """What to tell someone when a Gemini request failed, as plainly as the error allows."""
     if not ai.api_key():
         return "The AI assistant isn't switched on: there's no Gemini key on this server."
+    text = str(error or "")
+    if "RESOURCE_EXHAUSTED" in text or text.startswith("429"):
+        # The Gemini key's quota is used up. On the free tier that's a daily limit per model.
+        wait = re.search(r"retry in (?:(\d+)h)?(?:(\d+)m)?", text)
+        hours = int(wait.group(1) or 0) if wait else 0
+        minutes = int(wait.group(2) or 0) if wait else 0
+        when = (f"in about {hours + (minutes >= 30)} hour{'s' if hours + (minutes >= 30) != 1 else ''}" if hours
+                else f"in about {minutes} minute{'s' if minutes != 1 else ''}" if minutes
+                else "in a minute" if wait else "later")
+        return (f"NutriAI's AI has used up its allowance of requests for now (the Gemini key's limit). "
+                f"Please try again {when}.")
     return "We couldn't reach the AI assistant just now. Please try again in a minute."
 
 
@@ -668,7 +680,7 @@ def revise_plan(plan_id):
             g.user["name"], profile, daily_targets(profile), plan, wish, set(locked), avoid)
     except Exception as e:
         app.logger.warning("Plan change failed: %s", e)
-        flash(gemini_unavailable_message(), "error")
+        flash(gemini_unavailable_message(e), "error")
         return back
 
     notes = []
@@ -726,7 +738,7 @@ def ask_about_meal(plan_id):
                           db.messages(g.user["id"], topic, 8), ai.meal_context(plan, day_idx, meal))
     except Exception as e:
         app.logger.warning("Meal question failed: %s", e)
-        flash(gemini_unavailable_message(), "error")
+        flash(gemini_unavailable_message(e), "error")
         return back
     db.add_messages(g.user["id"], topic, ("user", question), ("ai", reply or "Sorry, I don't have an answer for that."))
     return back
@@ -755,7 +767,7 @@ def assistant():
                               ai.plan_context(load_plan(latest) if latest else None, date.today()))
         except Exception as e:
             app.logger.warning("Assistant failed: %s", e)
-            flash(gemini_unavailable_message(), "error")
+            flash(gemini_unavailable_message(e), "error")
             return render_template("assistant.html", thread=db.messages(g.user["id"], "chat"),
                                    ideas=CHAT_IDEAS, question=question)
         db.add_messages(g.user["id"], "chat", ("user", question), ("ai", reply or "Sorry, I don't have an answer for that."))
@@ -803,7 +815,7 @@ def quick_meal():
             error = "We couldn't find a meal without the foods you avoid this time. Please try again."
         except Exception as e:
             app.logger.warning("Quick meal failed: %s", e)
-            error = gemini_unavailable_message()
+            error = gemini_unavailable_message(e)
     if error:
         flash(error, "error")
     return render_template("quick_meal.html", form=form, result=result, budget=budget, people=people,

@@ -22,7 +22,7 @@ Open http://127.0.0.1:5000 in your browser. The first time it starts, the app cr
 
 Or sign up for your own account.
 
-**Turning on Gemini.** Copy `.env.example` to `.env` and put your key from [Google AI Studio](https://aistudio.google.com/apikey) after `GEMINI_API_KEY=`. New keys start with `AQ.`; that is normal. Check it works with `flask --app app check-gemini`, then restart the app. Git ignores `.env`, so the key never reaches GitHub. Without a key everything still works with the built-in meals. To start again from scratch, stop the app, delete `instance/nutriai.db` and start it again.
+**Turning on Gemini.** Copy `.env.example` to `.env` and put your key from [Google AI Studio](https://aistudio.google.com/apikey) after `GEMINI_API_KEY=`. New keys start with `AQ.`; that is normal. Check it works with `flask --app app check-gemini`, then restart the app. Git ignores `.env`, so the key never reaches GitHub. Without a key everything still works with the built-in meals. A free AI Studio key allows only about 20 requests a day per model (each plan, change, quick meal or question is one, and a quick meal can be two). Once that runs out, the app says so and when to try again, and new plans use the built-in meals. For more, turn on billing for the key in AI Studio, or set `GEMINI_MODEL` in `.env` to another model, which has its own daily allowance. To start again from scratch, stop the app, delete `instance/nutriai.db` and start it again.
 
 ## What's inside
 
