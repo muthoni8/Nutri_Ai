@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Set a new password{% endblock %}
+{% block body_class %}page-auth{% endblock %}
+{# Messages are shown inside the form column instead of above the page #}
+{% block flashes %}{% endblock %}
+
+{% block content %}
+<div class="auth-split">
+  <section class="auth-form-side">
+    <div class="auth">
+      {% include "partials/flashes.html" %}
+      <h1>Set a new password</h1>
+      <p class="muted">Choose a new password for your NutriAI account. Other devices will be logged out.</p>
+
+      <form method="post" class="form" novalidate data-validate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="password">New password</label>
+          <div class="input-with-action">
+            <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required aria-describedby="password-hint">
+            <button type="button" class="link-btn" data-toggle-password="password">Show</button>
+          </div>
+          <p id="password-hint" class="hint">At least 8 characters.</p>
+        </div>
+        <div class="field">
+          <label for="confirm_password">Confirm new password</label>
+          <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required data-match="password">
+        </div>
+        <button class="btn btn-block" type="submit">Save new password</button>
+      </form>
+    </div>
+  </section>
+
+  {% include "partials/auth_media.html" %}
+</div>
+{% endblock %}

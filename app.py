@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import click
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash
 
 import ai
@@ -114,9 +115,65 @@ def load_request_state():
         foods = db.load_foods()
     prices.use_foods(foods)  # so a price changed in the database shows up straight away
     user = db.user_by_id(session["user_id"]) if "user_id" in session else None
-    g.user = dict(user) if user else None
+    if user is not None:
+        stamp = db.password_stamp(user["password_hash"])
+        if "stamp" not in session:
+            session["stamp"] = stamp  # a log-in from before password stamps existed
+        elif session["stamp"] != stamp:
+            # The password was changed (here or on another device): this log-in no longer counts.
+            session.clear()
+            flash("Your password was changed, so please log in again.", "info")
+            user = None
+    g.user = {k: user[k] for k in ("id", "name", "email")} if user else None
     if user is None:
         session.pop("user_id", None)  # the account is gone; log them out
+
+
+def log_in(user_id, password_hash):
+    """Start a fresh session for this user, tied to their current password."""
+    session.clear()
+    session["user_id"] = user_id
+    session["stamp"] = db.password_stamp(password_hash)
+
+
+def password_errors(password, confirm):
+    """What's wrong with a new password, as messages (empty if it's fine)."""
+    errors = []
+    if len(password) < 8:
+        errors.append("Password must be at least 8 characters.")
+    if password != confirm:
+        errors.append("Passwords do not match.")
+    return errors
+
+
+RESET_MAX_AGE_S = 60 * 60  # a reset link works for an hour
+
+
+def _reset_serializer():
+    return URLSafeTimedSerializer(app.config["SECRET_KEY"], salt="nutriai-password-reset")
+
+
+def make_reset_token(user):
+    """A signed token for a reset link. It names the user and their current password's
+    stamp, so it stops working as soon as the password changes: each link works once."""
+    return _reset_serializer().dumps({"id": user["id"], "stamp": db.password_stamp(user["password_hash"])})
+
+
+def user_from_reset_token(token):
+    """The user a reset link is for, or None if it's broken, expired or already used."""
+    try:
+        data = _reset_serializer().loads(token, max_age=RESET_MAX_AGE_S)
+        user = db.user_by_id(int(data["id"]))
+    except (BadSignature, KeyError, TypeError, ValueError):  # BadSignature includes expired links
+        return None
+    if user is None or db.password_stamp(user["password_hash"]) != data.get("stamp"):
+        return None
+    return user
+
+
+def now_label():
+    now = datetime.now()
+    return f"{now:%A} {now.day} {now:%B %Y} at {now:%H:%M}"
 
 
 def login_required(view):
@@ -344,13 +401,11 @@ def login():
             # The same message either way, so the form doesn't reveal who has an account.
             flash("That email and password don't match an account.", "error")
             return render_template("auth/login.html", email=email), 400
-        session.clear()  # a fresh session on log in
-        session["user_id"] = user["id"]
+        log_in(user["id"], user["password_hash"])
         # Tell the account's owner, so a log-in that wasn't them doesn't go unnoticed.
-        now = datetime.now()
-        mailer.send_login_alert(user["name"], user["email"], f"{now:%A} {now.day} {now:%B %Y} at {now:%H:%M}",
+        mailer.send_login_alert(user["name"], user["email"], now_label(),
                                 request.remote_addr or "unknown", mailer.describe_device(request.user_agent.string),
-                                url_for("login", _external=True))
+                                url_for("forgot_password", _external=True))
         flash("Welcome back!", "success")
         return redirect(safe_next(request.args.get("next")) or url_for("dashboard"))
     return render_template("auth/login.html")
@@ -368,10 +423,7 @@ def register():
             errors.append("Name and email are required.")
         elif "@" not in email or "." not in email.split("@")[-1]:
             errors.append("Enter a valid email address, like wanjiku@example.com.")
-        if len(password) < 8:
-            errors.append("Password must be at least 8 characters.")
-        if password != confirm:
-            errors.append("Passwords do not match.")
+        errors += password_errors(password, confirm)
         if errors:
             for e in errors:
                 flash(e, "error")
@@ -380,13 +432,78 @@ def register():
         if user_id is None:
             flash("There's already an account with that email. Log in instead.", "error")
             return render_template("auth/register.html", name=name, email=email), 400
-        session.clear()
-        session["user_id"] = user_id
+        log_in(user_id, db.user_by_id(user_id)["password_hash"])
         mailer.send_welcome(name[:80], email, url_for("profile", _external=True))
         sent = f" We've sent a welcome email to {email}." if mailer.configured() else ""
         flash(f"Account created.{sent} Set up your health profile to get started.", "success")
         return redirect(url_for("profile"))
     return render_template("auth/register.html")
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    """Email a link to set a new password. The answer is the same whether or not the
+    email has an account, so the form can't be used to find out who uses NutriAI."""
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()
+        if not email:
+            flash("Enter the email you signed up with.", "error")
+            return render_template("auth/forgot.html", email=email, mail_ready=mailer.configured()), 400
+        user = db.user_by_email(email)
+        if user is not None:
+            mailer.send_password_reset(user["name"], user["email"],
+                                       url_for("reset_password", token=make_reset_token(user), _external=True))
+        flash(f"If {email} has a NutriAI account, we've sent it a link to set a new password. "
+              "It works for one hour. Check your spam folder if it doesn't arrive.", "success")
+        return redirect(url_for("login"))
+    return render_template("auth/forgot.html", email="", mail_ready=mailer.configured())
+
+
+@app.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    user = user_from_reset_token(token)
+    if user is None:
+        flash("That link has expired or has already been used. Ask for a new one below.", "error")
+        return redirect(url_for("forgot_password"))
+    if request.method == "POST":
+        password, confirm = request.form.get("password", ""), request.form.get("confirm_password", "")
+        errors = password_errors(password, confirm)
+        if errors:
+            for e in errors:
+                flash(e, "error")
+            return render_template("auth/reset.html", token=token), 400
+        db.set_password(user["id"], password)
+        log_in(user["id"], db.user_by_id(user["id"])["password_hash"])  # other devices are logged out
+        mailer.send_password_changed(user["name"], user["email"], now_label(),
+                                     url_for("forgot_password", _external=True))
+        flash("Your password has been changed and you're logged in. "
+              "Any other device that was logged in has been logged out.", "success")
+        return redirect(url_for("dashboard"))
+    return render_template("auth/reset.html", token=token)
+
+
+@app.route("/account/password", methods=["GET", "POST"])
+@login_required
+def change_password():
+    if request.method == "POST":
+        user = db.user_by_id(g.user["id"])
+        current = request.form.get("current_password", "")
+        password, confirm = request.form.get("password", ""), request.form.get("confirm_password", "")
+        errors = [] if check_password_hash(user["password_hash"], current) else ["Your current password isn't right."]
+        errors += password_errors(password, confirm)
+        if not errors and password == current:
+            errors.append("Choose a password different from your current one.")
+        if errors:
+            for e in errors:
+                flash(e, "error")
+            return render_template("account_password.html"), 400
+        db.set_password(user["id"], password)
+        log_in(user["id"], db.user_by_id(user["id"])["password_hash"])  # this device stays logged in
+        mailer.send_password_changed(user["name"], user["email"], now_label(),
+                                     url_for("forgot_password", _external=True))
+        flash("Password changed. Any other device that was logged in has been logged out.", "success")
+        return redirect(url_for("profile"))
+    return render_template("account_password.html")
 
 
 @app.route("/logout")

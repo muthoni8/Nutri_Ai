@@ -8,6 +8,7 @@
     <h1>Health profile</h1>
     <p class="muted">We use this to work out your daily energy needs and to keep your meals safe and affordable.</p>
   </div>
+  {% if current_user %}<a class="btn btn-ghost btn-sm" href="{{ url_for('change_password') }}">Change password</a>{% endif %}
 </div>
 
 <form method="post" class="form profile-form" novalidate data-validate data-bmr-form>

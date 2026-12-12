@@ -986,3 +986,6 @@ body.is-planning { overflow: hidden; }
 .chat-form .ai-chips { margin: 0 0 .7rem; }
 .chat-form .hint { margin: .6rem 0 0; }
 .page-head form { margin: 0; }
+
+/* ---------- change password ---------- */
+.narrow-form { max-width: 30rem; }

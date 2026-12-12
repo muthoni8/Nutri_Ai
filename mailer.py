@@ -1,4 +1,5 @@
-"""Emails NutriAI sends: a welcome when an account is made, and an alert on each log-in.
+"""Emails NutriAI sends: a welcome when an account is made, an alert on each log-in,
+a link to reset a forgotten password, and a notice when a password is changed.
 
 Sent through Gmail's SMTP server (or any other) with the settings below, in the
 background, so signing up or logging in never waits for the mail server. If they
@@ -108,7 +109,7 @@ def _page(title, paragraphs, button=None, small=None):
 
 
 def send_welcome(name, email, profile_url):
-    first = name.split()[0] if name.split() else "there"
+    first = _first(name)
     text = (f"Hi {first},\n\n"
             "Welcome to NutriAI! Your account is ready.\n\n"
             "Next, fill in your health profile (age, weight, allergies, diet and weekly food budget). "
@@ -124,23 +125,58 @@ def send_welcome(name, email, profile_url):
     return send(email, "Welcome to NutriAI", text, page)
 
 
-def send_login_alert(name, email, when, ip, device, login_url):
-    first = name.split()[0] if name.split() else "there"
+def _first(name):
+    return name.split()[0] if name.split() else "there"
+
+
+def send_login_alert(name, email, when, ip, device, reset_url):
+    first = _first(name)
     text = (f"Hi {first},\n\n"
             "Someone just logged in to your NutriAI account.\n\n"
             f"When: {when}\nDevice: {device}\nIP address: {ip}\n\n"
             "If this was you, there's nothing to do.\n"
-            "If it wasn't, someone else may know your password: reply to this email and tell us.\n\n"
+            "If it wasn't, someone else may know your password. Set a new one now, which also logs "
+            f"everyone else out: {reset_url}\n\n"
             "NutriAI")
     details = (f"<strong>When:</strong> {html.escape(when)}<br><strong>Device:</strong> {html.escape(device)}"
                f"<br><strong>IP address:</strong> {html.escape(ip)}")
     page = _page("New log-in to your account", [
         f"Hi {html.escape(first)}, someone just logged in to your NutriAI account.",
         details,
-        "If this was you, there's nothing to do. If it wasn't, someone else may know your password: "
-        "reply to this email and tell us.",
-    ], ("Open NutriAI", login_url))
+        "If this was you, there's nothing to do. If it wasn't, someone else may know your password. "
+        "Set a new one now; that also logs everyone else out.",
+    ], ("It wasn't me: reset my password", reset_url))
     return send(email, "New log-in to your NutriAI account", text, page)
+
+
+def send_password_reset(name, email, reset_url):
+    first = _first(name)
+    text = (f"Hi {first},\n\n"
+            "Someone asked to reset the password for your NutriAI account. To choose a new one, open this link:\n\n"
+            f"{reset_url}\n\n"
+            "It works once, for one hour. If you didn't ask for this, ignore this email: your password stays as it is.\n\n"
+            "NutriAI")
+    page = _page("Set a new password", [
+        f"Hi {html.escape(first)}, someone asked to reset the password for your NutriAI account.",
+        "To choose a new one, use the button below. It works once, for one hour.",
+    ], ("Set a new password", reset_url),
+        "If you didn't ask for this, ignore this email: your password stays as it is.")
+    return send(email, "Reset your NutriAI password", text, page)
+
+
+def send_password_changed(name, email, when, reset_url):
+    first = _first(name)
+    text = (f"Hi {first},\n\n"
+            f"The password for your NutriAI account was changed on {when}. "
+            "Any other device that was logged in has been logged out.\n\n"
+            f"If you didn't do this, reset your password straight away: {reset_url}\n\n"
+            "NutriAI")
+    page = _page("Your password was changed", [
+        f"Hi {html.escape(first)}, the password for your NutriAI account was changed on {html.escape(when)}.",
+        "Any other device that was logged in has been logged out.",
+    ], ("It wasn't me: reset my password", reset_url),
+        "If you changed it yourself, there's nothing to do.")
+    return send(email, "Your NutriAI password was changed", text, page)
 
 
 def describe_device(user_agent):

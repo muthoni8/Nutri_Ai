@@ -7,6 +7,7 @@ Commands (run from the project folder):
     flask --app app init-db        create any missing tables (keeps existing data)
     flask --app app reset-prices   copy the prices in prices.py into the database
 """
+import hashlib
 import json
 import os
 import sqlite3
@@ -138,7 +139,8 @@ def close_db(_=None):
 
 
 def init_app(app):
-    app.config.setdefault("DATABASE", os.path.join(app.instance_path, "nutriai.db"))
+    # NUTRIAI_DATABASE points at another file (the tests use a temporary one).
+    app.config.setdefault("DATABASE", os.environ.get("NUTRIAI_DATABASE") or os.path.join(app.instance_path, "nutriai.db"))
     os.makedirs(os.path.dirname(app.config["DATABASE"]), exist_ok=True)
     app.teardown_appcontext(close_db)
     app.cli.add_command(init_db_command)
@@ -213,7 +215,18 @@ def user_by_email(email):
 
 
 def user_by_id(user_id):
-    return get_db().execute("SELECT id, name, email FROM users WHERE id = ?", (user_id,)).fetchone()
+    return get_db().execute("SELECT id, name, email, password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+
+
+def password_stamp(password_hash):
+    """A short fingerprint of a password hash. It changes whenever the password does, so
+    log-ins and reset links made before a change stop working (the hash itself never leaves here)."""
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
+
+
+def set_password(user_id, password):
+    get_db().execute("UPDATE users SET password_hash = ? WHERE id = ?", (generate_password_hash(password), user_id))
+    get_db().commit()
 
 
 _LISTS = ("allergies", "restrictions", "preferred_staples")

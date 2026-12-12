@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Forgot password{% endblock %}
+{% block body_class %}page-auth{% endblock %}
+{# Messages are shown inside the form column instead of above the page #}
+{% block flashes %}{% endblock %}
+
+{% block content %}
+<div class="auth-split">
+  <section class="auth-form-side">
+    <div class="auth">
+      {% include "partials/flashes.html" %}
+      <h1>Forgot your password?</h1>
+      <p class="muted">Type the email you signed up with. We'll send a link to choose a new password.</p>
+
+      {% if not mail_ready %}
+        <p class="plan-alert plan-alert-soft" role="note">Email isn't set up on this server yet, so reset links can't be sent. Ask whoever runs NutriAI to add the mail settings.</p>
+      {% endif %}
+
+      <form method="post" class="form" novalidate data-validate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required value="{{ email or '' }}">
+        </div>
+        <button class="btn btn-block" type="submit">Send me a reset link</button>
+      </form>
+
+      <p class="auth-switch">Remembered it? <a href="{{ url_for('login') }}">Log in</a></p>
+    </div>
+  </section>
+
+  {% include "partials/auth_media.html" %}
+</div>
+{% endblock %}
