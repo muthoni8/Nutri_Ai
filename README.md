@@ -121,6 +121,39 @@ Running it on your own computer (`flask --app app run`) is fine for a demo. To p
 
 The free Gemini tier (about 20 requests a day) won't cover more than a few people using it, so turn on billing for real use.
 
+### On PythonAnywhere (free Beginner account)
+
+This is how NutriAI runs at https://muthonidianaah.pythonanywhere.com. The free account keeps files, so the SQLite database works unchanged. Replace `muthonidianaah` with your own username.
+
+1. **Consoles > Bash:**
+   ```
+   git clone https://github.com/muthoni8/Nutri_Ai.git
+   mkvirtualenv --python=python3.12 nutriai
+   pip install -r Nutri_Ai/requirements.txt
+   nano ~/Nutri_Ai/.env
+   ```
+   In `.env` put `GEMINI_API_KEY`, `MAIL_USERNAME`, `MAIL_PASSWORD`, a new `NUTRIAI_SECRET_KEY`, and:
+   ```
+   NUTRIAI_PUBLIC_URL=https://muthonidianaah.pythonanywhere.com
+   NUTRIAI_HTTPS=1
+   NUTRIAI_BEHIND_PROXY=1
+   MAIL_SEND_NOW=1
+   ```
+2. **Web > Add a new web app > Manual configuration > Python 3.12.** Source code `/home/muthonidianaah/Nutri_Ai`, virtualenv `/home/muthonidianaah/.virtualenvs/nutriai`. Replace the WSGI file with:
+   ```python
+   import os, sys
+   path = "/home/muthonidianaah/Nutri_Ai"
+   if path not in sys.path:
+       sys.path.insert(0, path)
+   os.chdir(path)
+   from app import app as application
+   ```
+   Add the static files mapping `/static/` to `/home/muthonidianaah/Nutri_Ai/static`, turn on Force HTTPS, and click Reload.
+3. **Data:** to keep existing accounts, upload `instance/nutriai.db` in the Files tab to `Nutri_Ai/instance/`, then Reload.
+4. **Updating later:** in a Bash console, `cd ~/Nutri_Ai && git pull`, then Reload on the Web tab. `git pull` never touches `.env` or the database.
+
+Free-account limits: one site, 512 MB of disk, about 100 seconds of processor time a day (waiting for Gemini or Gmail doesn't count), outside access only to approved sites, and email only through Gmail. Log in now and then and click the button on the Web tab that keeps the site running.
+
 ## Photo and video credits
 
 - Landing page meal: Victor Birai ([@tekniq](https://unsplash.com/@tekniq) on Unsplash)
@@ -131,3 +164,4 @@ The free Gemini tier (about 20 requests a day) won't cover more than a few peopl
 
 1. Try plans, changes and questions for different profiles (diets, allergies, big households, tiny budgets). Watch the log for how many meals the safety checks drop.
 2. Replace shop-listing prices with official ones when KNBS publishes them (see `/prices`; "est." marks them).
+3. Turn on Gemini billing (or wait for the daily reset) before more than a few people use the AI features.
