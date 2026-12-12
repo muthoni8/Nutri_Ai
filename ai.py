@@ -1,4 +1,6 @@
-"""Personalised meal plans from Gemini, and changes to them asked for in words.
+"""Everything NutriAI asks Gemini: personalised weekly plans, changes to a plan
+asked for in words, one quick meal for the money someone has now, and short
+answers to questions (about one meal, or anything on the Ask NutriAI page).
 
 For a new week, Gemini is given one person's whole picture (body, targets,
 allergies, diet, favourite staples, budget, household, notes, last week's meals
@@ -21,6 +23,7 @@ Settings (environment variables, or a .env file in the project folder):
 """
 import json
 import os
+from datetime import timedelta
 
 import prices
 from meals import MEAL_ORDER, is_unsafe
@@ -434,7 +437,8 @@ How to answer:
 - Short and practical: at most about 150 words, in plain sentences or a short list of lines starting with "- ". No headings, no bold.
 - Stay on food, cooking, nutrition, food budgets and their plan. For anything else, say kindly that you can only help with food and meals.
 - Never suggest a food they are allergic to or that their diet rules out.
-- You can't change their plan from here. If they want it changed, tell them to use "Change this plan in your own words" on the plan page.
+- You can't change their plan from here. If they want different meals in it, tell them to use "Change this plan in your own words"
+  on the plan page (it swaps meals; it can't change the plan's dates or budget: for those they make a new plan).
 - You are not a doctor. For illness, pregnancy, medicines or big weight changes, give general food advice and suggest they see a health worker.
 - Use Kenyan foods and KES. Speak to {user_name} directly.
 """
@@ -452,6 +456,27 @@ def meal_context(plan, day_idx, meal):
 - The plan is for {people} {'person' if people == 1 else 'people'}, with a weekly budget of KES {plan['weekly_budget_kes']:,}."""
 
 
+def plan_context(plan, today):
+    """What the assistant page knows: the person's current plan and today's food prices."""
+    price_lines = "\n".join(f"- {f['name']}: {prices.price_label(f)}" for f in prices.FOODS.values())
+    if plan is None:
+        week = "They have no meal plan yet. They can make one on the New plan page."
+    else:
+        people = plan["people"]
+        start, end = plan["start_date"], plan["start_date"] + timedelta(days=6)
+        week = (f"Their current meal plan runs from {start:%A} {start.day} {start:%B} to {end:%A} {end.day} {end:%B}, "
+                f"for {people} {'person' if people == 1 else 'people'}. It costs KES {plan['total_cost_kes']:,} "
+                f"of a KES {plan['weekly_budget_kes']:,} weekly budget. If they ask about a day outside it, "
+                f"say that day isn't in the plan.\n"
+                f"Meals (amounts per person):\n{week_lines(plan)}")
+    return f"""Today is {today:%A} {today.day} {today:%B %Y}.
+
+{week}
+
+Today's food prices:
+{price_lines}"""
+
+
 def _tidy(text, limit=1200):
     """Gemini's words, trimmed, with blank lines kept as paragraph breaks."""
     paras = [" ".join(p.split()) for p in str(text).replace("\r", "").split("\n\n")]
@@ -459,10 +484,12 @@ def _tidy(text, limit=1200):
 
 
 def week_lines(plan, locked=()):
-    """A plan's meals as plain lines for a prompt (amounts per person)."""
+    """A plan's meals as plain lines for a prompt (amounts per person), each day with its date."""
     out = []
+    start = plan.get("start_date")
     for di, d in enumerate(plan["days"]):
-        out.append(f"Day {di + 1} ({d['day']})")
+        when = f"{d['day']} {(start + timedelta(days=di)).day} {start + timedelta(days=di):%B}" if start else d["day"]
+        out.append(f"Day {di + 1} ({when})")
         for m in d["meals"]:
             tag = " [eaten]" if (di, m["type"]) in locked else ""
             out.append(f"  {m['type']}{tag}: {m['name']}: {', '.join(m['ingredients'])} "

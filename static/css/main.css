@@ -112,10 +112,10 @@ p { margin: 0 0 1rem; }
 .site-nav .btn { color: #fff; text-align: center; }
 .site-nav .btn:hover { color: #fff; background: var(--brand-700); }
 
-@media (min-width: 760px) {
+@media (min-width: 940px) {
   .nav-toggle { display: none; }
   .site-nav { display: flex; position: static; flex-direction: row; align-items: center; padding: 0; border: 0; gap: .25rem; background: none; }
-  .site-nav a { padding: .45rem .75rem; }
+  .site-nav a { padding: .45rem .7rem; white-space: nowrap; }
   .site-nav .nav-muted { color: var(--ink-3); }
 }
 
@@ -128,7 +128,7 @@ p { margin: 0 0 1rem; }
 .nav-dd-menu a[aria-current="true"] { color: var(--brand-700); font-weight: 600; }
 .nav-dd-hint { display: none; }
 .nav-dd-link { display: block; }
-@media (min-width: 760px) {
+@media (min-width: 940px) {
   .nav-dd { position: relative; display: flex; align-items: center; }
   .nav-dd-link { padding-right: .35rem !important; }
   .nav-dd-toggle {
@@ -176,7 +176,7 @@ p { margin: 0 0 1rem; }
 .page-landing .site-header:not(.is-solid) .nav-toggle-bar::before,
 .page-landing .site-header:not(.is-solid) .nav-toggle-bar::after { background: #fff; }
 .page-landing .site-header.is-solid { background: var(--surface); border-bottom-color: var(--line); box-shadow: 0 2px 14px rgba(20, 30, 60, .08); }
-@media (min-width: 760px) {
+@media (min-width: 940px) {
   .page-landing .site-header:not(.is-solid) .site-nav a { color: rgba(255, 255, 255, .92); }
   .page-landing .site-header:not(.is-solid) .site-nav a:hover { background: rgba(255, 255, 255, .14); color: #fff; }
   .page-landing .site-header:not(.is-solid) .site-nav .nav-dd-menu a { color: var(--ink); }
@@ -976,3 +976,13 @@ body.is-planning { overflow: hidden; }
 .meal-ask .ai-chips { margin-top: .6rem; }
 .meal-ask-own { display: flex; gap: .4rem; margin-top: .5rem; }
 .meal-ask-own input { flex: 1; min-width: 0; font: inherit; font-size: .9rem; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+
+/* ---------- Ask NutriAI (the assistant page) ---------- */
+.chat-card { max-width: 52rem; }
+.chat-card > .ai-thread { margin: 0 0 1rem; }
+.chat-empty p { margin: 0; color: var(--ink-2); }
+.chat-form { border-top: 1px solid var(--rule-soft); padding-top: .9rem; }
+.chat-card .chat-empty + .chat-form { border-top: 0; padding-top: 0; }
+.chat-form .ai-chips { margin: 0 0 .7rem; }
+.chat-form .hint { margin: .6rem 0 0; }
+.page-head form { margin: 0; }

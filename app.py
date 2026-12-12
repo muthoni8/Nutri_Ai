@@ -732,6 +732,45 @@ def ask_about_meal(plan_id):
     return back
 
 
+CHAT_IDEAS = ["What can I cook tonight for KES 100?", "How do I get more protein cheaply?",
+              "Is my plan good for my weight?", "What should I buy first this week?"]
+
+
+@app.route("/assistant", methods=["GET", "POST"])
+@login_required
+def assistant():
+    """Ask NutriAI anything about food, meals, nutrition or the budget."""
+    if (setup := needs_setup()) is not None:
+        return setup
+    if request.method == "POST":
+        question = " ".join(request.form.get("question", "").split())[:500]
+        if not question:
+            flash("Type a question first.", "error")
+            return redirect(url_for("assistant"))
+        profile = current_profile()
+        latest = latest_plan_id()
+        try:
+            reply = ai.answer(g.user["name"], profile, daily_targets(profile), question,
+                              db.messages(g.user["id"], "chat", 8),
+                              ai.plan_context(load_plan(latest) if latest else None, date.today()))
+        except Exception as e:
+            app.logger.warning("Assistant failed: %s", e)
+            flash(gemini_unavailable_message(), "error")
+            return render_template("assistant.html", thread=db.messages(g.user["id"], "chat"),
+                                   ideas=CHAT_IDEAS, question=question)
+        db.add_messages(g.user["id"], "chat", ("user", question), ("ai", reply or "Sorry, I don't have an answer for that."))
+        return redirect(url_for("assistant") + "#latest")
+    return render_template("assistant.html", thread=db.messages(g.user["id"], "chat"), ideas=CHAT_IDEAS, question="")
+
+
+@app.route("/assistant/clear", methods=["POST"])
+@login_required
+def clear_assistant():
+    db.clear_messages(g.user["id"], "chat")
+    flash("Conversation cleared.", "info")
+    return redirect(url_for("assistant"))
+
+
 @app.route("/quick-meal", methods=["GET", "POST"])
 @login_required
 def quick_meal():

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Ask NutriAI{% endblock %}
+{% block body_class %}page-dash page-form{% endblock %}
+{% from "partials/ai_wait.html" import ai_wait %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Ask NutriAI</h1>
+    <p class="muted">Questions about food, cooking, nutrition or your budget. NutriAI knows your profile, this week's plan and today's prices.</p>
+  </div>
+  {% if thread %}
+    <form method="post" action="{{ url_for('clear_assistant') }}" class="no-print">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-ghost btn-sm" type="submit">Clear conversation</button>
+    </form>
+  {% endif %}
+</div>
+
+<section class="card chat-card" aria-label="Conversation with NutriAI">
+  {% if thread %}
+    {% include "partials/ai_thread.html" %}
+    <span id="latest"></span>
+  {% else %}
+    <div class="chat-empty">
+      <p><strong>Ask anything about your meals.</strong> For example:</p>
+    </div>
+  {% endif %}
+
+  <form method="post" class="chat-form" data-ai-form="wait-chat">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="ai-chips" aria-label="Ideas">
+      {% for idea in ideas %}<button type="button" class="chip-btn" data-fill="{{ idea }}" data-fill-target="chat-question">{{ idea }}</button>{% endfor %}
+    </div>
+    <div class="ai-ask">
+      <label for="chat-question" class="visually-hidden">Your question</label>
+      <textarea id="chat-question" name="question" rows="2" maxlength="500" required placeholder="Type your question">{{ question }}</textarea>
+      <button class="btn" type="submit"><span class="btn-label">Send</span><span class="spinner" aria-hidden="true"></span></button>
+    </div>
+    <p class="hint">NutriAI gives general food advice, not medical advice. To change your plan, use the box on the plan page.</p>
+  </form>
+</section>
+
+{{ ai_wait("wait-chat", "NutriAI is thinking", "Usually 20 to 40 seconds. Please keep this page open.") }}
+{% endblock %}

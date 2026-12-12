@@ -45,6 +45,7 @@ The plan is to use Flask, SQLite and the Google Gemini API, so I kept the fronte
 | `/plans/<id>/revise` | (form on `plans/view.html`) | "Change this plan in your own words": type a request such as "no fish this week" and Gemini replaces just the meals it needs to. Eaten meals never change, and allergies, diet and budget are checked again. Past requests and replies are listed under the box. |
 | `/plans/<id>/ask` | (under each meal on `plans/view.html`) | "Ask about this meal": one tap for "How do I cook it?", "What can I swap it for?" or "Why is it in my plan?", or type your own question. Answers stay under the meal. |
 | `/plans` | `plans/history.html` | Your past plans |
+| `/assistant` | `assistant.html` | "Ask NutriAI": a chat about food, cooking, nutrition and your budget. It knows your profile, this week's plan (with dates) and today's prices. Clear conversation starts over. |
 | `/quick-meal` | `quick_meal.html` | One meal for the money you have now: type an amount, how many people, which meal, and what's already in the kitchen. Gemini suggests a meal; the app prices what to buy, leaves out your allergens (asking Gemini again if needed), and shows the steps to cook it. |
 | `/prices` | `prices.html` | Every food's price and where it came from (open to everyone, no login needed) |
 
@@ -86,7 +87,7 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 On the latest plan, people can also ask for changes in their own words. Gemini gets the plan, which meals are already eaten, and the request, and answers with a short reply and only the meals it replaces. Those go through the same checks, so a request like "add peanut butter" from someone with a peanut allergy changes nothing. The changed meals are locked in, and other meals are swapped for cheaper ones if that's needed to stay within budget. Requests and replies are kept in the `ai_messages` table. Every form that asks Gemini shows a "please wait" panel (`partials/ai_wait.html`), because answers take 20 to 60 seconds. Even a one-line prompt takes about 25 seconds with `gemini-3.8-flash`, so the wait comes from Gemini, not from NutriAI.
 
-Questions about a meal ("Ask about this meal") get a short plain-text answer from `ai.answer`. It knows the person's profile and that meal, stays on food, cooking, nutrition and budgets, never suggests their allergens, and points to a health worker for medical questions. The conversation is kept per meal (its topic includes the meal's name, so a shuffled-in meal starts fresh).
+Questions about a meal ("Ask about this meal") get a short plain-text answer from `ai.answer`. It knows the person's profile and that meal, stays on food, cooking, nutrition and budgets, never suggests their allergens, and points to a health worker for medical questions. The conversation is kept per meal (its topic includes the meal's name, so a shuffled-in meal starts fresh). The Ask NutriAI page uses the same answer function, with the person's current plan (each day with its date, so "tomorrow" means tomorrow) and the price list instead of one meal. It can't change the plan itself; it points people to the change box on the plan page. The menu has seven links once you're logged in, so it switches to the phone menu below 940px.
 
 **Allergies and diets** are checked against the foods actually in a meal, not just its words, so a fish allergy rules out omena, a wheat allergy rules out chapati and bread, and vegetarian and vegan rule out omena, milk and eggs.
 
@@ -98,5 +99,5 @@ Questions about a meal ("Ask about this meal") get a short plain-text answer fro
 
 ## What's next
 
-1. Add a Gemini key and try plans for different profiles. Watch the log for how many meals the safety checks drop.
+1. Try plans, changes and questions for different profiles (diets, allergies, big households, tiny budgets). Watch the log for how many meals the safety checks drop.
 2. Find sources for the seven foods that still use typical prices (see `/prices`).
