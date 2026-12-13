@@ -130,23 +130,26 @@ The free Gemini tier (about 20 requests a day) won't cover more than a few peopl
 
 ### On PythonAnywhere (free Beginner account)
 
-This is how NutriAI runs at https://muthonidianaah.pythonanywhere.com. The free account keeps files, so the SQLite database works unchanged. Replace `muthonidianaah` with your own username.
+NutriAI is meant to run at https://muthonidianaah.pythonanywhere.com. The free account keeps files, so the SQLite database works unchanged.
 
-1. **Consoles > Bash:**
-   ```
-   git clone https://github.com/muthoni8/Nutri_Ai.git
-   mkvirtualenv --python=python3.12 nutriai
-   pip install -r Nutri_Ai/requirements.txt
-   nano ~/Nutri_Ai/.env
-   ```
-   In `.env` put `GEMINI_API_KEY`, `MAIL_USERNAME`, `MAIL_PASSWORD`, a new `NUTRIAI_SECRET_KEY`, and:
+**The quick way.** On the Web tab you need a web app (the "Hello from Flask!" one is fine; if there isn't one, Add a new web app > Flask). Then open **Consoles > Bash** and paste:
+
+```
+bash <(curl -fsSL https://raw.githubusercontent.com/muthoni8/Nutri_Ai/main/deploy/pythonanywhere.sh)
+```
+
+It downloads the code to `~/Nutri_Ai`, installs what it needs, asks for your Gemini key, Gmail address and Gmail app password (typed in the console, never shown), writes `~/Nutri_Ai/.env` with a new secret key and the online settings, points the web app's WSGI file at NutriAI, and restarts the site. Open the site a minute later. Run the same line again to update: `.env` and the database are kept. The app sends http visits to https itself, and Flask serves `/static/`, so nothing else needs setting on the Web tab. (If you set a virtualenv on the Web tab, clear it: the script installs packages for your user instead.)
+
+**By hand**, if you'd rather:
+
+1. **Consoles > Bash:** `git clone https://github.com/muthoni8/Nutri_Ai.git`, then `pip3.12 install --user -r Nutri_Ai/requirements.txt` (use your web app's Python version), and create `~/Nutri_Ai/.env` with `GEMINI_API_KEY`, `MAIL_USERNAME`, `MAIL_PASSWORD`, a new `NUTRIAI_SECRET_KEY`, and:
    ```
    NUTRIAI_PUBLIC_URL=https://muthonidianaah.pythonanywhere.com
    NUTRIAI_HTTPS=1
    NUTRIAI_BEHIND_PROXY=1
    MAIL_SEND_NOW=1
    ```
-2. **Web > Add a new web app > Manual configuration > Python 3.12.** Source code `/home/muthonidianaah/Nutri_Ai`, virtualenv `/home/muthonidianaah/.virtualenvs/nutriai`. Replace the WSGI file with:
+2. **Web tab:** open the WSGI configuration file and replace everything in it with:
    ```python
    import os, sys
    path = "/home/muthonidianaah/Nutri_Ai"
@@ -155,9 +158,9 @@ This is how NutriAI runs at https://muthonidianaah.pythonanywhere.com. The free 
    os.chdir(path)
    from app import app as application
    ```
-   Add the static files mapping `/static/` to `/home/muthonidianaah/Nutri_Ai/static`, turn on Force HTTPS, and click Reload.
-3. **Data:** to keep existing accounts, upload `instance/nutriai.db` in the Files tab to `Nutri_Ai/instance/`, then Reload. The demo account in it can't be logged into online; `flask --app app remove-demo` in a Bash console (inside `~/Nutri_Ai`, with `workon nutriai`) deletes it for good.
-4. **Updating later:** in a Bash console, `cd ~/Nutri_Ai && git pull`, then Reload on the Web tab. `git pull` never touches `.env` or the database.
+   Save, then click Reload.
+
+**Data:** a new site starts with an empty database (and no demo account). To keep existing accounts, upload `instance/nutriai.db` in the Files tab to `Nutri_Ai/instance/`, run `cd ~/Nutri_Ai && flask --app app remove-demo` in a Bash console, then Reload.
 
 Free-account limits: one site, 512 MB of disk, about 100 seconds of processor time a day (waiting for Gemini or Gmail doesn't count), outside access only to approved sites, and email only through Gmail. Log in now and then and click the button on the Web tab that keeps the site running.
 

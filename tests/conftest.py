@@ -51,7 +51,8 @@ def isolated(monkeypatch, tmp_path):
     """Fresh database, no .env, fake Gemini, collected emails: for every test."""
     monkeypatch.setattr(settings, "dotenv", lambda: {})
     for name in ("GEMINI_API_KEY", "GEMINI_MODEL", "MAIL_USERNAME", "MAIL_PASSWORD", "MAIL_SEND_NOW",
-                 "NUTRIAI_PUBLIC_URL", "NUTRIAI_HTTPS", "NUTRIAI_DEMO"):
+                 "NUTRIAI_PUBLIC_URL", "NUTRIAI_HTTPS", "NUTRIAI_DEMO",
+                 "NUTRIAI_BEHIND_PROXY"):
         monkeypatch.delenv(name, raising=False)
     nutriai.app.config.update(DATABASE=str(tmp_path / "test.db"), WTF_CSRF_ENABLED=False, TESTING=True)
     with nutriai.app.app_context():

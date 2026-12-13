@@ -283,3 +283,14 @@ def test_remove_demo_deletes_the_account():
     runner = nutriai.app.test_cli_runner()
     assert "Demo account deleted" in runner.invoke(args=["remove-demo"]).output
     assert "no demo account" in runner.invoke(args=["remove-demo"]).output
+
+
+# --------------------------------------------------------------------------- https online
+def test_online_http_pages_move_to_https(client, monkeypatch):
+    monkeypatch.setenv("NUTRIAI_HTTPS", "1")
+    monkeypatch.setenv("NUTRIAI_BEHIND_PROXY", "1")
+    monkeypatch.setenv("NUTRIAI_PUBLIC_URL", "https://nutriai.example.org")
+    r = client.get("/login?next=/plans", headers={"Host": "evil.example.com"})
+    assert r.status_code == 308 and r.headers["Location"] == "https://nutriai.example.org/login?next=/plans"
+    monkeypatch.delenv("NUTRIAI_BEHIND_PROXY")
+    assert client.get("/login").status_code == 200  # on your own computer: never redirected

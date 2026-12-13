@@ -113,6 +113,18 @@ def csrf_failed(_):
 
 # --------------------------------------------------------------------------- helpers
 @app.before_request
+def use_https():
+    """Online behind the host's proxy, a page opened over http is sent to its https address
+    (the log-in cookie only travels over https), so the host's "Force HTTPS" switch isn't needed."""
+    if setting("NUTRIAI_HTTPS") == "1" and setting("NUTRIAI_BEHIND_PROXY") == "1" and request.scheme == "http":
+        base = (setting("NUTRIAI_PUBLIC_URL") or "").strip().rstrip("/")
+        if not base.startswith("https://"):
+            base = "https://" + request.host
+        path = request.full_path if request.query_string else request.path
+        return redirect(base + path, code=308)  # 308 keeps a form's POST a POST
+
+
+@app.before_request
 def load_request_state():
     if request.endpoint == "static":
         return
