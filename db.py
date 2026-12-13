@@ -20,6 +20,7 @@ from flask.cli import with_appcontext
 from werkzeug.security import generate_password_hash
 
 import prices
+from settings import setting
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -132,10 +133,27 @@ CREATE TABLE IF NOT EXISTS plan_requests (
     started_s  REAL NOT NULL,                        -- Unix time the request arrived
     anchor     TEXT NOT NULL DEFAULT ''              -- part of the plan page to open, e.g. #change-plan
 );
+
+-- Wrong passwords, to slow down guessing: one row per failed log-in for an email ("email:...")
+-- and one for the address it came from ("ip:..."). Rows older than the wait are deleted.
+CREATE TABLE IF NOT EXISTS login_failures (
+    key   TEXT NOT NULL,
+    at_s  REAL NOT NULL                                -- Unix time of the failed try
+);
+CREATE INDEX IF NOT EXISTS login_failures_by_key ON login_failures (key, at_s);
 """
 
 DEMO_EMAIL = "demo@nutriai.test"
 DEMO_PASSWORD = "demo1234"
+
+
+def demo_allowed():
+    """The demo account's password is published, so online it is off: it is created and can be
+    logged into only on your own computer. NUTRIAI_DEMO=1 or 0 overrides. Online means NUTRIAI_HTTPS=1."""
+    choice = setting("NUTRIAI_DEMO")
+    if choice in ("0", "1"):
+        return choice == "1"
+    return setting("NUTRIAI_HTTPS") != "1"
 
 
 # --------------------------------------------------------------------------- connection
@@ -160,6 +178,7 @@ def init_app(app):
     app.teardown_appcontext(close_db)
     app.cli.add_command(init_db_command)
     app.cli.add_command(reset_prices_command)
+    app.cli.add_command(remove_demo_command)
     with app.app_context():
         setup()
 
@@ -180,7 +199,7 @@ def setup():
         db.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
     if db.execute("SELECT COUNT(*) FROM foods").fetchone()[0] == 0:
         save_foods(prices.SEED_FOODS)
-    if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+    if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0 and demo_allowed():
         seed_demo()
     db.commit()
 
@@ -466,7 +485,52 @@ def clear_messages(user_id, topic):
     get_db().commit()
 
 
+# --------------------------------------------------------------------------- wrong passwords
+def login_wait_s(keys, limits, window_s):
+    """Seconds to wait before another try, or 0. `limits` gives the allowed failures for each
+    key within `window_s`; once a key reaches its limit, it waits until its oldest one is old enough."""
+    db = get_db()
+    now = time.time()
+    db.execute("DELETE FROM login_failures WHERE at_s < ?", (now - window_s,))
+    db.commit()
+    wait = 0
+    for key, limit in zip(keys, limits):
+        rows = db.execute("SELECT at_s FROM login_failures WHERE key = ? ORDER BY at_s DESC LIMIT ?",
+                          (key, limit)).fetchall()
+        if len(rows) >= limit:
+            wait = max(wait, rows[-1]["at_s"] + window_s - now)
+    return max(0, wait)
+
+
+def add_login_failure(keys):
+    db = get_db()
+    now = time.time()
+    db.executemany("INSERT INTO login_failures (key, at_s) VALUES (?, ?)", [(k, now) for k in keys])
+    db.commit()
+
+
+def clear_login_failures(key):
+    db = get_db()
+    db.execute("DELETE FROM login_failures WHERE key = ?", (key,))
+    db.commit()
+
+
 # --------------------------------------------------------------------------- demo account
+def remove_demo():
+    """Delete the demo account and everything in it. Returns True if there was one."""
+    db = get_db()
+    gone = db.execute("DELETE FROM users WHERE email = ?", (DEMO_EMAIL,)).rowcount
+    db.commit()
+    return bool(gone)
+
+
+@click.command("remove-demo")
+@with_appcontext
+def remove_demo_command():
+    """flask --app app remove-demo : delete the demo account (its password is public)."""
+    click.echo("Demo account deleted." if remove_demo() else "There was no demo account.")
+
+
 def seed_demo():
     """A ready-made account to look around with: demo@nutriai.test / demo1234."""
     import meals  # here, so db.py can load without the meal list

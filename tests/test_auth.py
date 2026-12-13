@@ -219,3 +219,67 @@ def test_mail_send_now_sends_without_a_thread(monkeypatch):
     assert mailer.send("a@example.com", "Hi", "text", "<p>html</p>") is None
     assert [m["To"] for m in delivered] == ["a@example.com"]
 
+
+
+# --------------------------------------------------------------------------- too many wrong passwords
+def wrong(client, email=None, ip="10.0.0.1"):
+    return client.post("/login", data={"email": email or DEMO["email"], "password": "wrong-password"},
+                       environ_base={"REMOTE_ADDR": ip})
+
+
+def test_five_wrong_passwords_make_that_email_wait(client, monkeypatch):
+    for _ in range(5):
+        assert wrong(client).status_code == 400
+    r = client.post("/login", data=DEMO, environ_base={"REMOTE_ADDR": "10.0.0.1"})
+    assert r.status_code == 429 and "Wait 15 minutes" in text_of(r)  # even the right password waits
+    assert wrong(client, ip="10.0.0.2").status_code == 429  # from anywhere: it's the email that waits
+    assert client.post("/login", data={**DEMO, "email": DEMO["email"].upper()}).status_code == 429
+    later = nutriai.time.time() + 15 * 60 + 1
+    monkeypatch.setattr("db.time.time", lambda: later)
+    assert client.post("/login", data=DEMO).status_code == 302
+
+
+def test_a_right_password_clears_the_count(client):
+    for _ in range(4):
+        wrong(client)
+    assert client.post("/login", data=DEMO).status_code == 302
+    client.get("/logout")
+    for _ in range(4):
+        assert wrong(client).status_code == 400  # the count started again
+
+
+def test_one_address_guessing_many_emails_must_wait(client):
+    for n in range(30):
+        assert wrong(client, email=f"person{n}@example.com").status_code == 400
+    assert wrong(client, email="someone-new@example.com").status_code == 429
+    assert wrong(client, email="someone-new@example.com", ip="10.0.0.9").status_code == 400
+
+
+def test_a_password_reset_ends_the_wait(client, outbox):
+    for _ in range(5):
+        wrong(client)
+    client.post("/forgot-password", data={"email": DEMO["email"]})
+    link = reset_link(outbox[-1])
+    client.post(link, data={"password": "brand-new-pass", "confirm_password": "brand-new-pass"})
+    client.get("/logout")
+    assert client.post("/login", data={**DEMO, "password": "brand-new-pass"}).status_code == 302
+
+
+# --------------------------------------------------------------------------- the demo account online
+def test_online_the_demo_account_is_not_created_and_cannot_log_in(client, monkeypatch, tmp_path):
+    import db
+    monkeypatch.setenv("NUTRIAI_HTTPS", "1")
+    assert client.post("/login", data=DEMO).status_code == 400  # an old database that has it: refused
+    nutriai.app.config["DATABASE"] = str(tmp_path / "online.db")
+    with nutriai.app.app_context():
+        db.setup()
+        assert db.user_by_email(DEMO["email"]) is None  # a new database online: never made
+    monkeypatch.setenv("NUTRIAI_DEMO", "1")  # unless asked for
+    with nutriai.app.app_context():
+        assert db.demo_allowed()
+
+
+def test_remove_demo_deletes_the_account():
+    runner = nutriai.app.test_cli_runner()
+    assert "Demo account deleted" in runner.invoke(args=["remove-demo"]).output
+    assert "no demo account" in runner.invoke(args=["remove-demo"]).output

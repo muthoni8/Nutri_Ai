@@ -445,6 +445,16 @@ def index():
     return render_template("index.html")
 
 
+# Wrong passwords allowed within LOGIN_WINDOW_S: per email, and per address (an address may be
+# shared, e.g. a school's Wi-Fi, so it gets more).
+LOGIN_WINDOW_S = 15 * 60
+LOGIN_LIMITS = (5, 30)
+
+
+def login_keys(email):
+    return [f"email:{email.strip().lower()}", f"ip:{request.remote_addr or 'unknown'}"]
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -453,11 +463,24 @@ def login():
         if not email or not password:
             flash("Enter your email and password.", "error")
             return render_template("auth/login.html", email=email), 400
+        # Too many wrong passwords for this email, or from this address: wait before trying again.
+        # Checked before the password, so guessing on stops telling right from wrong.
+        keys = login_keys(email)
+        wait = db.login_wait_s(keys, LOGIN_LIMITS, LOGIN_WINDOW_S)
+        if wait:
+            minutes = max(1, -(-int(wait) // 60))
+            flash(f"Too many wrong tries. Wait {minutes} minute{'s' if minutes > 1 else ''} and try again, "
+                  "or reset your password.", "error")
+            return render_template("auth/login.html", email=email), 429
         user = db.user_by_email(email)
+        if user is not None and user["email"] == db.DEMO_EMAIL and not db.demo_allowed():
+            user = None  # online, the demo account (public password) can't be used
         if user is None or not check_password_hash(user["password_hash"], password):
+            db.add_login_failure(keys)
             # The same message either way, so the form doesn't reveal who has an account.
             flash("That email and password don't match an account.", "error")
             return render_template("auth/login.html", email=email), 400
+        db.clear_login_failures(keys[0])
         log_in(user["id"], user["password_hash"])
         if not user["email_verified"]:
             # Not confirmed yet: no alert to an address nobody has proved is theirs.
@@ -539,6 +562,7 @@ def reset_password(token):
             return render_template("auth/reset.html", token=token), 400
         db.set_password(user["id"], password)
         db.mark_email_verified(user["id"])  # the link reached them, so the address is theirs
+        db.clear_login_failures(login_keys(user["email"])[0])  # a new password: no wait to log in
         log_in(user["id"], db.user_by_id(user["id"])["password_hash"])  # other devices are logged out
         mailer.send_password_changed(user["name"], user["email"], now_label(),
                                      email_link("forgot_password"))

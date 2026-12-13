@@ -20,7 +20,7 @@ Open http://127.0.0.1:5000 in your browser. The first time it starts, the app cr
 - Email: `demo@nutriai.test`
 - Password: `demo1234`
 
-Or sign up for your own account.
+Or sign up for your own account. Online (`NUTRIAI_HTTPS=1`) the demo account is never created and can't be logged into, because its password is published here; `NUTRIAI_DEMO=1` turns it back on, and `flask --app app remove-demo` deletes it from a database.
 
 **Turning on Gemini.** Copy `.env.example` to `.env` and put your key from [Google AI Studio](https://aistudio.google.com/apikey) after `GEMINI_API_KEY=`. New keys start with `AQ.`; that is normal. Check it works with `flask --app app check-gemini`, then restart the app. Git ignores `.env`, so the key never reaches GitHub. Without a key everything still works with the built-in meals. A free AI Studio key allows only about 20 requests a day per model (each plan, change, quick meal or question is one, and a quick meal can be two). Once that runs out, the app says so and when to try again, and new plans use the built-in meals. For more, turn on billing for the key in AI Studio, or set `GEMINI_MODEL` in `.env` to another model, which has its own daily allowance. To start again from scratch, stop the app, delete `instance/nutriai.db` and start it again.
 
@@ -96,6 +96,8 @@ The header sits see-through on top of that photo and turns solid white once you 
 
 **Making or changing a plan on a phone.** A plan takes up to a minute, and phones often drop a request that long (the screen turns off, Wi-Fi naps), which shows "This site can't be reached" even though the plan gets made. So the new-plan page sends its form in the background (`main.js`) with a random request id, which the server records in the `plan_requests` table. If the connection drops, the page asks `/plans/requests/<id>` every few seconds and opens the plan as soon as it's saved, with its message. Sending the same id twice never makes a second plan. "Change my plan" on the plan page works the same way: if its answer is lost, the page asks about the request and reloads the plan once the change is saved, and Gemini is never asked twice for the same change. This needs no background workers, so it works on PythonAnywhere too. Without JavaScript the form is sent the ordinary way.
 
+**Too many wrong passwords.** After 5 wrong passwords for one email within 15 minutes, that email must wait before trying again (even with the right password, so guessing stops telling right from wrong), and the page says how many minutes. One address gets 30 wrong tries across all emails, since a school's or office's Wi-Fi may be shared. The tries are kept in the `login_failures` table. A right password or a password reset clears an email's count.
+
 **Tests.** `pytest` runs them (install with `pip install -r requirements-dev.txt`). Each test gets a fresh temporary database with the demo account. Gemini is replaced by a fake that gives the answers each test sets up, and emails are collected instead of sent. So the tests never touch `instance/nutriai.db`, never use the Gemini quota and never send mail.
 
 **Security.** Passwords are stored hashed (werkzeug). Every form carries a hidden token (Flask-WTF's CSRF protection), so other websites can't submit NutriAI forms in a logged-in person's name. The key that signs log-ins is made at random on first start and kept in `instance/secret_key`, which git ignores. On a server, set the `NUTRIAI_SECRET_KEY` environment variable instead.
@@ -154,7 +156,7 @@ This is how NutriAI runs at https://muthonidianaah.pythonanywhere.com. The free 
    from app import app as application
    ```
    Add the static files mapping `/static/` to `/home/muthonidianaah/Nutri_Ai/static`, turn on Force HTTPS, and click Reload.
-3. **Data:** to keep existing accounts, upload `instance/nutriai.db` in the Files tab to `Nutri_Ai/instance/`, then Reload.
+3. **Data:** to keep existing accounts, upload `instance/nutriai.db` in the Files tab to `Nutri_Ai/instance/`, then Reload. The demo account in it can't be logged into online; `flask --app app remove-demo` in a Bash console (inside `~/Nutri_Ai`, with `workon nutriai`) deletes it for good.
 4. **Updating later:** in a Bash console, `cd ~/Nutri_Ai && git pull`, then Reload on the Web tab. `git pull` never touches `.env` or the database.
 
 Free-account limits: one site, 512 MB of disk, about 100 seconds of processor time a day (waiting for Gemini or Gmail doesn't count), outside access only to approved sites, and email only through Gmail. Log in now and then and click the button on the Web tab that keeps the site running.
