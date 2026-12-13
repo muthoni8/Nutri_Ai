@@ -138,7 +138,7 @@ NutriAI is meant to run at https://muthonidianaah.pythonanywhere.com. The free a
 bash <(curl -fsSL https://raw.githubusercontent.com/muthoni8/Nutri_Ai/main/deploy/pythonanywhere.sh)
 ```
 
-It downloads the code to `~/Nutri_Ai`, installs what it needs, asks for your Gemini key, Gmail address and Gmail app password (typed in the console, never shown), writes `~/Nutri_Ai/.env` with a new secret key and the online settings, points the web app's WSGI file at NutriAI, and restarts the site. Open the site a minute later. Run the same line again to update: `.env` and the database are kept. The app sends http visits to https itself, and Flask serves `/static/`, so nothing else needs setting on the Web tab. (If you set a virtualenv on the Web tab, clear it: the script installs packages for your user instead.)
+It downloads the code to `~/Nutri_Ai`, installs what it needs, asks for your Gemini key, Gmail address and Gmail app password (typed in the console, never shown), writes `~/Nutri_Ai/.env` with a new secret key and the online settings, points the web app's WSGI file at NutriAI, and restarts the site. Open the site a minute later. Run the same line again to update: `.env` and the database are kept. The app sends http visits to https itself, and Flask serves `/static/`, so nothing else needs setting on the Web tab. The web app's **Python version** (Web tab) must be 3.11 or newer, because the Gemini package needs it. (If you set a virtualenv on the Web tab, clear it: the script installs packages for your user instead.)
 
 **By hand**, if you'd rather:
 

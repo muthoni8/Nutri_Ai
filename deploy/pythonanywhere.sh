@@ -39,10 +39,11 @@ fi
 
 # ---------------------------------------------------------------- what it needs
 # The web app's Python version is chosen on the Web tab and can't be read from here, so the
-# packages go in for each Python 3.10+ there is. Already-installed ones are skipped.
+# packages go in for each Python 3.11+ there is (the Gemini package needs 3.11). Already-installed
+# ones are skipped.
 say "Installing what NutriAI needs (a minute or two)"
 installed=0
-for py in python3.10 python3.11 python3.12 python3.13 python3.14; do
+for py in python3.11 python3.12 python3.13 python3.14; do
   if command -v "$py" >/dev/null 2>&1; then
     echo "  for $py"
     "$py" -m pip install --user --quiet --disable-pip-version-check -r "$APP/requirements.txt" && installed=1 \
@@ -88,4 +89,5 @@ from app import app as application
 EOF
 
 say "Done. Open $URL in a minute."
-echo "  If it shows an error, the Web tab's error log says why."
+echo "  On the Web tab, \"Python version\" must be 3.11 or newer (change it and click Reload if not)."
+echo "  If the site shows an error, the Web tab's error log says why."
