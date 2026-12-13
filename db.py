@@ -129,7 +129,8 @@ CREATE TABLE IF NOT EXISTS plan_requests (
     plan_id    INTEGER REFERENCES plans(id) ON DELETE CASCADE,
     notes      TEXT NOT NULL DEFAULT '[]',           -- JSON [[category, message], ...] to show with the plan
     shown      INTEGER NOT NULL DEFAULT 0,           -- 1 once those messages were shown by a status check
-    started_s  REAL NOT NULL                         -- Unix time the request arrived
+    started_s  REAL NOT NULL,                        -- Unix time the request arrived
+    anchor     TEXT NOT NULL DEFAULT ''              -- part of the plan page to open, e.g. #change-plan
 );
 """
 
@@ -172,6 +173,8 @@ def setup():
     for column, sql in (("summary", "TEXT NOT NULL DEFAULT ''"), ("source", "TEXT NOT NULL DEFAULT 'builtin'")):
         if column not in have:
             db.execute(f"ALTER TABLE plans ADD COLUMN {column} {sql}")
+    if "anchor" not in {r["name"] for r in db.execute("PRAGMA table_info(plan_requests)")}:
+        db.execute("ALTER TABLE plan_requests ADD COLUMN anchor TEXT NOT NULL DEFAULT ''")
     if "email_verified" not in {r["name"] for r in db.execute("PRAGMA table_info(users)")}:
         # Accounts made before email confirmation existed count as confirmed.
         db.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
@@ -387,9 +390,9 @@ def start_plan_request(request_id, user_id):
     return True, None
 
 
-def finish_plan_request(request_id, plan_id, notes):
-    get_db().execute("UPDATE plan_requests SET state = 'done', plan_id = ?, notes = ? WHERE request_id = ?",
-                     (plan_id, json.dumps(notes), request_id))
+def finish_plan_request(request_id, plan_id, notes, anchor=""):
+    get_db().execute("UPDATE plan_requests SET state = 'done', plan_id = ?, notes = ?, anchor = ? "
+                     "WHERE request_id = ?", (plan_id, json.dumps(notes), anchor, request_id))
     get_db().commit()
 
 

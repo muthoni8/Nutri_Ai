@@ -87,3 +87,51 @@ def test_a_plan_that_crashes_is_reported_as_failed(demo, monkeypatch):
 def test_without_the_script_the_form_still_works_as_before(demo):
     r = demo.post("/plans/new", data=FORM)
     assert r.status_code == 302 and "/plans/" in r.headers["Location"]
+
+
+# --------------------------------------------------------------------------- changing a plan
+CHANGE = {"reply": "Swapped Tuesday's supper.", "changes": [
+    {"day": 1, "type": "Supper", "name": "Bean stew", "ingredients": [{"food": "beans", "amount": 100}],
+     "calories": 500, "protein_g": 30, "carbs_g": 60, "fat_g": 5}]}
+
+
+def latest_plan(demo):
+    demo.post("/plans/new", data=FORM)
+    return sqlite3.connect(nutriai.app.config["DATABASE"]).execute("SELECT MAX(id) FROM plans").fetchone()[0]
+
+
+def test_a_change_sent_by_the_script_comes_back_to_the_same_plan(demo, gemini):
+    plan_id = latest_plan(demo)
+    gemini.reply(CHANGE)
+    r = demo.post(f"/plans/{plan_id}/revise", data={"request": "more beans", "request_id": RID}, headers=SCRIPT)
+    assert r.json == {"state": "done", "url": f"/plans/{plan_id}#change-plan"}
+    page = text_of(demo.get(f"/plans/{plan_id}"))
+    assert "Your plan has been updated" in page and "Swapped Tuesday's supper." in page
+
+
+def test_a_lost_change_is_found_by_the_status_check(demo, gemini):
+    plan_id = latest_plan(demo)
+    gemini.reply(CHANGE)
+    demo.post(f"/plans/{plan_id}/revise", data={"request": "more beans", "request_id": RID}, headers=SCRIPT)
+    phone = logged_in_demo()
+    answer = phone.get(f"/plans/requests/{RID}").json
+    assert answer == {"state": "done", "url": f"/plans/{plan_id}#change-plan"}
+    assert "Your plan has been updated" in text_of(phone.get(f"/plans/{plan_id}"))
+
+
+def test_sending_the_same_change_again_asks_gemini_only_once(demo, gemini):
+    plan_id = latest_plan(demo)
+    gemini.reply(CHANGE)  # only one answer queued: a second call would fail
+    asked = len(gemini.prompts)
+    form = {"request": "more beans", "request_id": RID}
+    first = demo.post(f"/plans/{plan_id}/revise", data=form, headers=SCRIPT).json
+    again = demo.post(f"/plans/{plan_id}/revise", data=form, headers=SCRIPT).json
+    assert first == again and first["state"] == "done"
+    assert len(gemini.prompts) == asked + 1
+
+
+def test_an_empty_change_sends_the_script_back_to_the_normal_form(demo):
+    plan_id = latest_plan(demo)
+    r = demo.post(f"/plans/{plan_id}/revise", data={"request": "  ", "request_id": RID}, headers=SCRIPT)
+    assert r.status_code == 400 and r.json == {"state": "invalid"}
+    assert demo.get(f"/plans/requests/{RID}").json == {"state": "unknown"}

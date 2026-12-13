@@ -871,24 +871,52 @@ def make_plan(profile, household, budget, start):
     return plan_id, notes_for_user
 
 
-def plan_request_answer(row, from_script):
-    """Where a plan request has got to, for the script (JSON) or a plain form (a redirect)."""
+def from_script():
+    """True for a form main.js sent in the background (it wants JSON back, not a page)."""
+    return request.headers.get("X-Requested-With") == "fetch"
+
+
+def start_tracking():
+    """For a long AI form sent with a request id (main.js): note that it's being worked on.
+    Returns (request id, None), or (id, the answer to give) if this id was sent before.
+    The id is "" when there is nothing to track (no script, or a bad or someone else's id)."""
+    rid = request.form.get("request_id", "")
+    if not PLAN_REQUEST_ID.fullmatch(rid):
+        return "", None
+    is_new, earlier = db.start_plan_request(rid, g.user["id"])
+    if earlier is not None:
+        return rid, plan_request_answer(earlier, from_script())
+    return (rid if is_new else ""), None
+
+
+def finish_tracking(rid, plan_id, notes, anchor=""):
+    """Record and show the result: messages for the plan page, then the page itself."""
+    if rid:
+        db.finish_plan_request(rid, plan_id, notes, anchor)
+    for category, text in notes:
+        flash(text, category)
+    url = url_for("view_plan", plan_id=plan_id) + anchor
+    return {"state": "done", "url": url} if from_script() else redirect(url)
+
+
+def plan_request_answer(row, script):
+    """Where a tracked request has got to, for the script (JSON) or a plain form (a redirect)."""
     state = row["state"]
     if state == "working" and time.time() - row["started_s"] > PLAN_REQUEST_STALE_S:
         state = "failed"
     if state == "done":
-        url = url_for("view_plan", plan_id=row["plan_id"])
+        url = url_for("view_plan", plan_id=row["plan_id"]) + row["anchor"]
         if not row["shown"]:
             # The page that sent the form may never have got the answer: show its messages now.
             for category, text in row["notes"]:
                 flash(text, category)
             db.plan_request_shown(row["request_id"])
-        return {"state": "done", "url": url} if from_script else redirect(url)
-    if from_script:
+        return {"state": "done", "url": url} if script else redirect(url)
+    if script:
         return {"state": state}
-    flash("Your plan is still being made. Open My plans in a minute." if state == "working"
-          else "That plan couldn't be finished. Please try again.", "info")
-    return redirect(url_for("plan_history") if state == "working" else url_for("generate_plan"))
+    flash("Your request is still being worked on. Please look again in a minute." if state == "working"
+          else "That request couldn't be finished. Please try again.", "info")
+    return redirect(url_for("plan_history"))
 
 
 @app.route("/plans/requests/<rid>")
@@ -908,41 +936,27 @@ def generate_plan():
         return setup
     profile = current_profile()
     if request.method == "POST":
-        # main.js sends the form in the background with a request id, then asks
-        # /plans/requests/<id> whether the plan is ready if the connection drops.
-        from_script = request.headers.get("X-Requested-With") == "fetch"
         household, error = parse_household(request.form)
         budget, budget_error = parse_budget(request.form)
         start, date_error = parse_start_date(request.form)
         error = error or budget_error or date_error
         if error:
-            if from_script:  # the script sends the form the normal way to show the message
+            if from_script():  # the script sends the form the normal way to show the message
                 return {"state": "invalid"}, 400
             flash(error, "error")
             return render_template(
                 "plans/generate.html", profile=profile, targets=daily_targets(profile), form=request.form
             ), 400
-        rid = request.form.get("request_id", "")
-        if rid and not PLAN_REQUEST_ID.fullmatch(rid):
-            rid = ""
-        if rid:
-            is_new, earlier = db.start_plan_request(rid, g.user["id"])
-            if earlier is not None:  # the same form sent twice (e.g. a retry): don't plan the week again
-                return plan_request_answer(earlier, from_script)
-            if not is_new:  # someone else's id: plan as usual, just without tracking it
-                rid = ""
+        rid, earlier = start_tracking()
+        if earlier is not None:  # the same form sent twice (e.g. a retry): don't plan the week again
+            return earlier
         try:
             plan_id, notes = make_plan(profile, household, budget, start)
         except Exception:
             if rid:
                 db.fail_plan_request(rid)
             raise
-        if rid:
-            db.finish_plan_request(rid, plan_id, notes)
-        for category, text in notes:
-            flash(text, category)
-        url = url_for("view_plan", plan_id=plan_id)
-        return {"state": "done", "url": url} if from_script else redirect(url)
+        return finish_tracking(rid, plan_id, notes)
     today = date.today()
     next_monday = date.fromordinal(today.toordinal() + (7 - today.weekday()) % 7)  # today if it's Monday
     return render_template(
@@ -1018,10 +1032,26 @@ def revise_plan(plan_id):
     """Change the latest plan as the person asks, in their own words."""
     row = _latest_or_404(plan_id)
     wish = " ".join(request.form.get("request", "").split())[:300]
-    back = redirect(url_for("view_plan", plan_id=plan_id) + "#change-plan")
     if not wish:
+        if from_script():  # the script sends the form the normal way to show the message
+            return {"state": "invalid"}, 400
         flash("Type what you'd like changed, for example \"no fish this week\".", "error")
-        return back
+        return redirect(url_for("view_plan", plan_id=plan_id) + "#change-plan")
+    # Like a new plan, this can take a minute: main.js tracks it so a dropped connection isn't lost.
+    rid, earlier = start_tracking()
+    if earlier is not None:  # the same request sent twice: don't change the plan again
+        return earlier
+    try:
+        notes = change_plan(plan_id, row, wish)
+    except Exception:
+        if rid:
+            db.fail_plan_request(rid)
+        raise
+    return finish_tracking(rid, plan_id, notes, "#change-plan")
+
+
+def change_plan(plan_id, row, wish):
+    """Ask Gemini to change the plan and apply what's safe. Returns [(category, message)]."""
     profile = current_profile()
     avoid = avoid_list(profile)
     plan = build_plan_view(row)
@@ -1031,8 +1061,7 @@ def revise_plan(plan_id):
             g.user["name"], profile, daily_targets(profile), plan, wish, set(locked), avoid)
     except Exception as e:
         app.logger.warning("Plan change failed: %s", e)
-        flash(gemini_unavailable_message(e), "error")
-        return back
+        return [("error", gemini_unavailable_message(e))]
 
     notes = []
     if changed:
@@ -1054,9 +1083,8 @@ def revise_plan(plan_id):
                      f"{'they' if dropped != 1 else 'it'} broke your allergies, your diet or a meal already eaten.")
     answer = "\n\n".join([reply or "Done."] + notes)
     db.add_messages(g.user["id"], f"plan:{plan_id}", ("user", wish), ("ai", answer))
-    flash("Your plan has been updated." if changed else "Nothing was changed. See the reply below.",
-          "success" if changed else "info")
-    return back
+    return [("success", "Your plan has been updated.") if changed
+            else ("info", "Nothing was changed. See the reply below.")]
 
 
 def meal_topic(plan_id, day_idx, meal):
