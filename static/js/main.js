@@ -262,6 +262,95 @@
   // Coming back with the browser's Back button can restore a page mid-wait: reset it.
   window.addEventListener("pageshow", (e) => { if (e.persisted) stopWaiting(); });
 
+  /* ---------- New plan: send in the background, then keep checking ([data-generate-form]) ----------
+     Making a plan keeps a request open for up to a minute or more. Phones often drop a
+     request that long (the screen turns off, Wi-Fi naps), and the browser then says "This
+     site can't be reached" although the plan does get made. So the form goes with fetch and
+     a random request id. If that connection fails, the page asks the server about that id
+     every few seconds (the status URL) until the plan is ready, then opens it. Sending the
+     same id again never makes a second plan. Without JavaScript the form is sent as usual. */
+  const planForm = $("form[data-generate-form]");
+  if (planForm && window.fetch && window.FormData) {
+    const POLL_MS = 3000;
+    const GIVE_UP_MS = 4 * 60 * 1000;    // the server allows Gemini 90 s; this is plenty more
+    const UNREACHED_MS = 20 * 1000;      // the form never arrived: tell them instead of waiting
+    const ask = { credentials: "same-origin", headers: { "X-Requested-With": "fetch", Accept: "application/json" } };
+    const newId = () => (window.crypto && crypto.randomUUID
+      ? crypto.randomUUID().replace(/-/g, "")
+      : Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(""));
+    const status = $("[data-generate-status]", planForm);
+    const statusIdle = status ? status.innerHTML : "";
+
+    planForm.addEventListener("submit", (e) => {
+      e.preventDefault(); // the waiting panel was already shown by the [data-ai-form] handler
+      if (status) { status.innerHTML = statusIdle; status.classList.remove("is-error"); }
+      let idField = $('input[name="request_id"]', planForm);
+      if (!idField) {
+        idField = document.createElement("input");
+        idField.type = "hidden"; idField.name = "request_id";
+        planForm.appendChild(idField);
+      }
+      idField.value = newId();
+      const rid = idField.value;
+      const body = new FormData(planForm); // now, before the button is disabled
+      const started = Date.now();
+      let done = false, lostAt = 0, polling = 0;
+
+      const finish = () => { done = true; clearTimeout(polling); document.removeEventListener("visibilitychange", onVisible); };
+      // Only the first answer counts (the form's own reply or a status check).
+      const open = (url) => { if (done) return; finish(); window.location.assign(url); };
+      const sendNormally = () => { if (done) return; finish(); HTMLFormElement.prototype.submit.call(planForm); };
+      const giveUp = (html) => {
+        if (done) return;
+        finish();
+        stopWaiting();
+        if (status) { status.innerHTML = html; status.classList.add("is-error"); }
+      };
+      const myPlans = `<a href="${planForm.dataset.historyUrl}">My plans</a>`;
+
+      const check = () => {
+        if (done) return;
+        clearTimeout(polling);
+        if (Date.now() - started > GIVE_UP_MS) {
+          return giveUp(`Your plan is taking much longer than usual. It may still be made: look in ${myPlans} in a minute before trying again.`);
+        }
+        fetch(planForm.dataset.statusUrl.replace("RID", rid), { ...ask, cache: "no-store" })
+          .then((r) => r.json())
+          .then((d) => {
+            if (done) return;
+            if (d.state === "done") return open(d.url);
+            if (d.state === "failed") return giveUp("Something went wrong while making your plan. Please try again.");
+            const now = Date.now();
+            if (d.state === "unknown" && ((lostAt && now - lostAt > UNREACHED_MS) || now - started > 60 * 1000)) {
+              return giveUp("Couldn't reach NutriAI, so no plan was made. Check your connection and try again.");
+            }
+            polling = setTimeout(check, POLL_MS);
+          })
+          .catch(() => { polling = setTimeout(check, POLL_MS); }); // still offline: keep trying
+      };
+      // A phone that slept stops timers; check as soon as the page is looked at again.
+      const onVisible = () => { if (document.visibilityState === "visible") check(); };
+      document.addEventListener("visibilitychange", onVisible);
+      // A sleeping phone can stall the request without any error: start asking anyway.
+      polling = setTimeout(check, 30 * 1000);
+
+      fetch(planForm.action || window.location.href, { ...ask, method: "POST", body })
+        .then((r) => {
+          const json = (r.headers.get("Content-Type") || "").includes("json");
+          // Not an answer from the planner (log-in expired, old form...): send the form the
+          // normal way so the page shows what happened. The same id never plans twice.
+          if (!json) return sendNormally();
+          return r.json().then((d) => {
+            if (d.state === "done") return open(d.url);
+            if (d.state === "invalid") return sendNormally(); // shows the message on the form
+            if (d.state === "failed") return giveUp("Something went wrong while making your plan. Please try again.");
+            check(); // "working": the same request is already being made
+          });
+        })
+        .catch(() => { lostAt = Date.now(); check(); }); // the connection dropped: ask instead
+    });
+  }
+
   /* ---------- ready-made requests: a button that fills in a text box ([data-fill]) ---------- */
   $$("[data-fill]").forEach((b) => b.addEventListener("click", () => {
     const box = document.getElementById(b.dataset.fillTarget);

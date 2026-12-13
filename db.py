@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 from datetime import date
 
 import click
@@ -118,6 +119,18 @@ CREATE TABLE IF NOT EXISTS ai_messages (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS ai_messages_by_topic ON ai_messages (user_id, topic, id);
+
+-- New plans asked for from the new-plan page. A plan takes up to a minute; if the
+-- phone's connection drops meanwhile, the page asks for its request_id until it's done.
+CREATE TABLE IF NOT EXISTS plan_requests (
+    request_id TEXT PRIMARY KEY,                     -- made by the page, random
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    state      TEXT NOT NULL CHECK (state IN ('working', 'done', 'failed')),
+    plan_id    INTEGER REFERENCES plans(id) ON DELETE CASCADE,
+    notes      TEXT NOT NULL DEFAULT '[]',           -- JSON [[category, message], ...] to show with the plan
+    shown      INTEGER NOT NULL DEFAULT 0,           -- 1 once those messages were shown by a status check
+    started_s  REAL NOT NULL                         -- Unix time the request arrived
+);
 """
 
 DEMO_EMAIL = "demo@nutriai.test"
@@ -359,6 +372,45 @@ def plan_ids(user_id):
 
 
 # --------------------------------------------------------------------------- meals eaten
+def start_plan_request(request_id, user_id):
+    """Note that a plan is being made. Returns (True, None) if this request is new, or
+    (False, row) if it was sent before: row is None if another user's request has this id."""
+    conn = get_db()
+    conn.execute("DELETE FROM plan_requests WHERE started_s < ?", (time.time() - 24 * 3600,))
+    try:
+        conn.execute("INSERT INTO plan_requests (request_id, user_id, state, started_s) VALUES (?, ?, 'working', ?)",
+                     (request_id, user_id, time.time()))
+    except sqlite3.IntegrityError:
+        conn.commit()
+        return False, get_plan_request(request_id, user_id)
+    conn.commit()
+    return True, None
+
+
+def finish_plan_request(request_id, plan_id, notes):
+    get_db().execute("UPDATE plan_requests SET state = 'done', plan_id = ?, notes = ? WHERE request_id = ?",
+                     (plan_id, json.dumps(notes), request_id))
+    get_db().commit()
+
+
+def fail_plan_request(request_id):
+    get_db().execute("UPDATE plan_requests SET state = 'failed' WHERE request_id = ?", (request_id,))
+    get_db().commit()
+
+
+def plan_request_shown(request_id):
+    get_db().execute("UPDATE plan_requests SET shown = 1 WHERE request_id = ?", (request_id,))
+    get_db().commit()
+
+
+def get_plan_request(request_id, user_id):
+    row = get_db().execute("SELECT * FROM plan_requests WHERE request_id = ? AND user_id = ?",
+                           (request_id, user_id)).fetchone()
+    if row is None:
+        return None
+    return {**dict(row), "notes": [tuple(n) for n in json.loads(row["notes"])]}
+
+
 def eaten_meals(plan_id):
     """{(day index, meal type): {"name", "cost"}} for one plan."""
     return {(r["day_idx"], r["meal_type"]): {"name": r["meal_name"], "cost": r["cost_kes"]}

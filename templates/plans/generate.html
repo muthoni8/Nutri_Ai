@@ -12,7 +12,8 @@
 </div>
 
 <div class="grid-main-aside">
-  <form method="post" class="card form" data-generate-form data-ai-form="wait-plan">
+  <form method="post" class="card form" data-generate-form data-ai-form="wait-plan"
+        data-status-url="{{ url_for('plan_request_status', rid='RID') }}" data-history-url="{{ url_for('plan_history') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <h2>This week's plan</h2>
 

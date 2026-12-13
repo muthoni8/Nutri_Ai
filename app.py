@@ -828,6 +828,79 @@ def parse_household(form):
     return None, "Choose how many people the plan is for."
 
 
+PLAN_REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
+PLAN_REQUEST_STALE_S = 5 * 60  # a plan still "working" after this was never finished (server stopped)
+
+
+def make_plan(profile, household, budget, start):
+    """Plan and save a week. Returns (plan id, [(category, message), ...]) to show the person."""
+    notes_for_user = []
+    notes = request.form.get("notes", "").strip()[:300]
+    avoid = avoid_list(profile)
+    # Any budget is accepted. Below the cost of a normal week, Gemini is told to make
+    # smaller, cheaper meals, and the plan page says how far the week falls short.
+    tight = budget < meals.cheapest_week_cost(avoid, household)
+    custom, wanted, summary, source = [], None, "", "builtin"
+    try:
+        # Gemini plans the week around this person; the app still checks every meal.
+        custom, wanted, summary, dropped = ai.plan_with_gemini(
+            g.user["name"], profile, daily_targets(profile), household, budget, notes,
+            db.recent_meal_names(g.user["id"]), avoid, tight=tight)
+        source = "gemini"
+        if dropped:
+            app.logger.info("Gemini plan: %d meals dropped by the safety checks", dropped)
+    except Exception as e:  # no key, network, quota, a bad answer: fall back to built-in meals
+        if ai.api_key():
+            app.logger.warning("Gemini plan failed, using built-in meals: %s", e)
+            notes_for_user.append(("info", gemini_unavailable_message(e) + " This week uses our standard meals; "
+                                   "make a new plan later for one made around you."))
+    # The same budget fit either way: Gemini's week is the starting point, and any slot
+    # it left empty or that costs too much is filled from its other meals and the built-in ones.
+    slots, fits = meals.pick_week(random.randrange(1, 2**31), avoid, None, budget, household,
+                                  extra=custom, start_with=wanted)
+    plan_id = db.create_plan(g.user["id"], start.isoformat(), household, budget, avoid, notes, slots,
+                             custom, summary, source)
+    plan = load_plan(plan_id)
+    if fits:
+        notes_for_user.append(("success", f"Your 7-day plan for {people_label(household)} is ready: "
+                               f"KES {plan['total_cost_kes']:,} of your KES {budget:,} budget."))
+    else:
+        notes_for_user.append(("error", f"KES {budget:,} doesn't cover even the cheapest meals for "
+                               f"{people_label(household)}, so this plan costs KES {plan['total_cost_kes']:,}. "
+                               "It's the least we could plan."))
+    return plan_id, notes_for_user
+
+
+def plan_request_answer(row, from_script):
+    """Where a plan request has got to, for the script (JSON) or a plain form (a redirect)."""
+    state = row["state"]
+    if state == "working" and time.time() - row["started_s"] > PLAN_REQUEST_STALE_S:
+        state = "failed"
+    if state == "done":
+        url = url_for("view_plan", plan_id=row["plan_id"])
+        if not row["shown"]:
+            # The page that sent the form may never have got the answer: show its messages now.
+            for category, text in row["notes"]:
+                flash(text, category)
+            db.plan_request_shown(row["request_id"])
+        return {"state": "done", "url": url} if from_script else redirect(url)
+    if from_script:
+        return {"state": state}
+    flash("Your plan is still being made. Open My plans in a minute." if state == "working"
+          else "That plan couldn't be finished. Please try again.", "info")
+    return redirect(url_for("plan_history") if state == "working" else url_for("generate_plan"))
+
+
+@app.route("/plans/requests/<rid>")
+@login_required
+def plan_request_status(rid):
+    """Asked every few seconds by the new-plan page while a plan is being made."""
+    row = db.get_plan_request(rid, g.user["id"]) if PLAN_REQUEST_ID.fullmatch(rid) else None
+    if row is None:
+        return {"state": "unknown"}  # the form never reached the server (or not yet)
+    return plan_request_answer(row, True)
+
+
 @app.route("/plans/new", methods=["GET", "POST"])
 @login_required
 def generate_plan():
@@ -835,48 +908,41 @@ def generate_plan():
         return setup
     profile = current_profile()
     if request.method == "POST":
+        # main.js sends the form in the background with a request id, then asks
+        # /plans/requests/<id> whether the plan is ready if the connection drops.
+        from_script = request.headers.get("X-Requested-With") == "fetch"
         household, error = parse_household(request.form)
         budget, budget_error = parse_budget(request.form)
         start, date_error = parse_start_date(request.form)
         error = error or budget_error or date_error
         if error:
+            if from_script:  # the script sends the form the normal way to show the message
+                return {"state": "invalid"}, 400
             flash(error, "error")
             return render_template(
                 "plans/generate.html", profile=profile, targets=daily_targets(profile), form=request.form
             ), 400
-        notes = request.form.get("notes", "").strip()[:300]
-        avoid = avoid_list(profile)
-        # Any budget is accepted. Below the cost of a normal week, Gemini is told to make
-        # smaller, cheaper meals, and the plan page says how far the week falls short.
-        tight = budget < meals.cheapest_week_cost(avoid, household)
-        custom, wanted, summary, source = [], None, "", "builtin"
+        rid = request.form.get("request_id", "")
+        if rid and not PLAN_REQUEST_ID.fullmatch(rid):
+            rid = ""
+        if rid:
+            is_new, earlier = db.start_plan_request(rid, g.user["id"])
+            if earlier is not None:  # the same form sent twice (e.g. a retry): don't plan the week again
+                return plan_request_answer(earlier, from_script)
+            if not is_new:  # someone else's id: plan as usual, just without tracking it
+                rid = ""
         try:
-            # Gemini plans the week around this person; the app still checks every meal.
-            custom, wanted, summary, dropped = ai.plan_with_gemini(
-                g.user["name"], profile, daily_targets(profile), household, budget, notes,
-                db.recent_meal_names(g.user["id"]), avoid, tight=tight)
-            source = "gemini"
-            if dropped:
-                app.logger.info("Gemini plan: %d meals dropped by the safety checks", dropped)
-        except Exception as e:  # no key, network, quota, a bad answer: fall back to built-in meals
-            if ai.api_key():
-                app.logger.warning("Gemini plan failed, using built-in meals: %s", e)
-                flash(gemini_unavailable_message(e) + " This week uses our standard meals; make a new plan "
-                      "later for one made around you.", "info")
-        # The same budget fit either way: Gemini's week is the starting point, and any slot
-        # it left empty or that costs too much is filled from its other meals and the built-in ones.
-        slots, fits = meals.pick_week(random.randrange(1, 2**31), avoid, None, budget, household,
-                                      extra=custom, start_with=wanted)
-        plan_id = db.create_plan(g.user["id"], start.isoformat(), household, budget, avoid, notes, slots,
-                                 custom, summary, source)
-        plan = load_plan(plan_id)
-        if fits:
-            flash(f"Your 7-day plan for {people_label(household)} is ready: KES {plan['total_cost_kes']:,} "
-                  f"of your KES {budget:,} budget.", "success")
-        else:
-            flash(f"KES {budget:,} doesn't cover even the cheapest meals for {people_label(household)}, so this "
-                  f"plan costs KES {plan['total_cost_kes']:,}. It's the least we could plan.", "error")
-        return redirect(url_for("view_plan", plan_id=plan_id))
+            plan_id, notes = make_plan(profile, household, budget, start)
+        except Exception:
+            if rid:
+                db.fail_plan_request(rid)
+            raise
+        if rid:
+            db.finish_plan_request(rid, plan_id, notes)
+        for category, text in notes:
+            flash(text, category)
+        url = url_for("view_plan", plan_id=plan_id)
+        return {"state": "done", "url": url} if from_script else redirect(url)
     today = date.today()
     next_monday = date.fromordinal(today.toordinal() + (7 - today.weekday()) % 7)  # today if it's Monday
     return render_template(
