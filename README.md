@@ -162,7 +162,7 @@ It downloads the code to `~/Nutri_Ai`, installs what it needs, asks for your Gem
 
 **Data:** a new site starts with an empty database (and no demo account). To keep existing accounts, upload `instance/nutriai.db` in the Files tab to `Nutri_Ai/instance/`, run `cd ~/Nutri_Ai && flask --app app remove-demo` in a Bash console, then Reload.
 
-Free-account limits: one site, 512 MB of disk, about 100 seconds of processor time a day (waiting for Gemini or Gmail doesn't count), outside access only to approved sites, and email only through Gmail. Log in now and then and click the button on the Web tab that keeps the site running.
+Free-account limits: one site, 512 MB of disk, about 100 seconds of processor time a day (waiting for Gemini or Gmail doesn't count), outside access only to approved sites, and email only through Gmail. Log in at least once a month and click "Run until 1 month from today" on the Web tab, or the site is switched off (PythonAnywhere emails a week before).
 
 ## Photo and video credits
 
